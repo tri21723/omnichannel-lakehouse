@@ -173,3 +173,45 @@ stream topics with their DLQs. Silver, Gold, the warehouse, Silver quarantine an
 clear name or e-mail. Lineage follows the ledgers: Bronze completion records, Silver slices/accounting,
 Gold/DP3 publications and warehouse export runs; descriptions, domains and glossary terms are in
 `datahub/metadata/metadata.yml`.
+
+## Return risk contract (M0)
+
+[ADR-0019](adr/0019-return-risk-mlops-and-app.md) reserves these opt-in tables for DP5.
+Existing jobs do not populate them. The [Gold DDL](../sql/iceberg/return_risk_contract.sql)
+and [PostgreSQL migration](../sql/postgres/004_return_risk.sql) share one prediction schema.
+
+| Relation | Grain and retention |
+| --- | --- |
+| `lh.gold.pred_order_return_risk` | Historical prediction per dataset, channel, order, scoring day, model name/version and feature policy. Partition by scoring day. |
+| `warehouse.pred_order_return_risk` | One active prediction per dataset/channel/order in the matching DP4 window. |
+| `warehouse.risk_order_features` | One approved feature vector and raw contributions per prediction key. Feature date, hash and version live on its parent. |
+| `warehouse.risk_customer_latest`, `warehouse.risk_product_latest` | One vector per dataset/channel/entity at the published day close for next-day simulation. |
+| `warehouse.risk_export_state` | One active scoring publication per dataset. Ledger stores DP4 pin, all input snapshots, policy versions, report reference and reconciliation totals. |
+
+Use lowercase SHA-256 of the compact UTF-8 JSON array of strings
+`[_dataset_run_id, channel, order_id, scoring_as_of_date, _model_name, _model_version, _feature_policy_version]`
+in that order, with ISO date and unescaped Unicode, for prediction_key. Hash canonical,
+sorted allowlisted feature JSON separately. Store money as DECIMAL(18,2) by currency.
+The score is order-time risk. Under full refunds, multiply the unrounded probability by
+net_amount and round once to cents, half up. Store probability separately at four decimals.
+
+At exclusive UTC midnight after scoring day, classify deleted and cancelled orders first,
+then observed returns, then mature non-returns, then OPEN. Only OPEN enters the queue.
+Maturity depends on the horizon even for early returns. Use features from the prior UTC day.
+Do not expose a score as remaining risk. Validate each vector against its approved schema.
+No raw PII, PII hashes or labels in the vectors. DP5 must verify Iceberg constraints, business
+keys, order references and publication metadata before publishing. No FK to the eight DP4
+tables because DP4 replaces its rows independently.
+
+### Additive migration
+
+1. For a new deployment bootstrap core, Gold and the normal DP4 export first. For an existing
+   deployment keep its eight warehouse tables and export ledger untouched.
+2. Before M3 publication execute the standalone Iceberg DDL in a Spark session with catalog
+   `lh`, namespace `gold` and UTC. Execute 004 in one transaction as `spark_writer` on
+   `sources`. Neither migration is loaded by the existing DP4 bootstrap.
+3. Verify columns, types, partition spec and privileges against both DDLs before enabling
+   writes. Reapplying CREATE IF NOT EXISTS preserves rows but does not repair schema drift.
+   If verification fails leave DP5 disabled and retain all objects for reconciliation.
+4. Run `make test-risk-ddl` and `make test-risk-iceberg` for isolated migration checks.
+   They do not connect to the local stack. Live Lakekeeper and Trino parity is an M3 check.

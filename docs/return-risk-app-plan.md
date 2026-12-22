@@ -162,7 +162,7 @@ Dùng `pred_contrib=True` của LightGBM hoặc TreeExplainer cho cây, đóng g
 |---|---|
 | `lh.gold.pred_order_return_risk` | Partition `scoring_as_of_date`. Một dòng theo run, channel, order_id, ngày scoring, model name/version và feature policy. `prediction_key` là SHA-256 của tuple chuẩn hóa này. Giữ nhiều version. |
 | `sources.warehouse.pred_order_return_risk` | Publication active trong cửa sổ DP4 theo run. PK prediction_key, unique một dòng mỗi run/channel/order đang phục vụ, kiểm tra score trong [0,1] và exposure không âm. |
-| `warehouse.risk_order_features` | Một vector theo prediction_key kèm ngày feature, phiên bản và hash. Chỉ giữ cột đã duyệt để xem lại lịch sử D−1. Có thể gộp JSONB vào prediction nếu ADR-0019 chốt phương án đó. |
+| `warehouse.risk_order_features` | Một vector và các đóng góp theo prediction_key. Đọc ngày feature, phiên bản và hash từ bảng prediction. Chỉ giữ cột đã duyệt để xem lại lịch sử D−1. |
 | `warehouse.risk_customer_latest`, `warehouse.risk_product_latest` | Theo run, channel và entity, có ngày và publication. Dùng lịch sử đã chốt cuối ngày D cho simulator đơn D+1. Replay đơn cũ dùng vector đã lưu. |
 | `warehouse.risk_export_state` | Một bản ghi active theo run, liên kết DP4, scoring publication, model, snapshot, hash và ngày dữ liệu. Cho phép phục hồi ledger và đọc provenance khi Trino tắt. |
 
@@ -253,9 +253,9 @@ Mỗi bước có test, tài liệu, `make lint`, `make test` và commit Convent
 
 ### M0 · ADR-0019 và hợp đồng
 
-- [ ] Viết `docs/adr/0019-return-risk-mlops-and-app.md`. Chốt phạm vi, thời gian, grain, khóa, recovery, role, port và cấu trúc `ml/`, `app/`. Xác nhận các thay đổi theo §2.
-- [ ] Kiểm tra tuổi bản phát hành và tương thích Python 3.11 theo ADR-0001, pin MLflow, LightGBM, scikit-learn, FastAPI, Uvicorn và SHAP nếu dùng. Tách dependency ML khỏi Spark/Airflow khi có thể.
-- [ ] Cập nhật `.env.example`, `docs/data-model.md`, DDL Iceberg/PostgreSQL và migration. Kiểm tra SQLFluff, cài mới và nâng cấp trên DB đã có dữ liệu.
+- [x] [ADR-0019](adr/0019-return-risk-mlops-and-app.md) chốt phạm vi, thời gian, khóa, recovery, role, port và cấu trúc dự kiến. Xin xác nhận theo §2 trước khi tạo thư mục cấp cao hoặc thêm service/dependency nặng.
+- [x] [Pin trực tiếp](../docker/requirements-return-risk.txt) đã qua `make check-risk-pins` trên Python 3.11. Dùng LightGBM native contributions. Kiểm tra runtime và khóa dependency bắc cầu ở M2/M4.
+- [x] Cập nhật `.env.example`, [data model và migration](data-model.md#return-risk-contract-m0). Kiểm tra SQLFluff, `make test-risk-ddl` và `make test-risk-iceberg` trên dữ liệu cô lập. Giữ 003 và luồng DP4 độc lập.
 
 ### M1A · Generator và Bronze
 
@@ -273,13 +273,15 @@ Mỗi bước có test, tài liệu, `make lint`, `make test` và commit Convent
 ### M2B · MLflow và thí nghiệm
 
 - [ ] Tạo `docker/compose.ml.yml`, `docker/ml/env.py`, policy bucket và môi trường trainer riêng. Kiểm tra role và artifact round-trip.
-- [ ] Hoàn thành `ml/train.py`, `ml/evaluate.py`, `ml/ablation.py`. Ghi kết quả vào `docs/benchmarks/return-risk-ablation.md`, kèm split và giới hạn dữ liệu mô phỏng. Test promote, từ chối và rollback. Lưu báo cáo theo version để App đọc được khi MLflow tắt.
+- [ ] Hoàn thành `ml/train.py`, `ml/evaluate.py`, `ml/ablation.py`. Ghi kết quả vào `docs/benchmarks/return-risk-ablation.md`, kèm split và giới hạn dữ liệu mô phỏng. Đăng ký candidate, test từ chối và rollback. Lưu báo cáo theo version để App đọc được khi MLflow tắt.
 
 ### M3 · Batch scoring và dữ liệu phục vụ
 
 - [ ] Triển khai §5.3–5.4. Chạy hai lần, đổi alias giữa lần chạy, thử crash tại mỗi ranh giới commit, kiểm tra hai catalog Trino, kiểm tra queue chỉ chứa OPEN.
 
 ### M4 · Ứng dụng
+
+- [ ] Dùng cùng candidate đã pin trong môi trường kiểm thử M3 và M4. Chỉ promote champion và công bố kết quả active sau khi kiểm tra vector và điểm batch/API đạt §10.
 
 - [ ] Tạo role `app_ro`, `docker/compose.app.yml`, `Dockerfile.app`, FastAPI trong `app/main.py`, `routers/`, `services/` và giao diện §6.
 - [ ] Test API, parity, cold-start, phân tách currency, thiếu dependency và truy cập dữ liệu khác run. Đo RAM, latency và lưu ảnh giao diện thực.

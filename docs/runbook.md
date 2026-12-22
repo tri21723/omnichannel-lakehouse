@@ -200,6 +200,15 @@ logs remain on the disposable runner and are not uploaded. Local raw logs must s
 out of Git. Hosted CI success is user-confirmed; validate new workflow changes
 against their own runs.
 
+## Isolated return risk migration checks
+
+Run `make test-risk-ddl` and `make test-risk-iceberg` from the repo root.
+They use disposable local storage and require no Compose profiles. If the Spark JVM exits
+with `JAVA_GATEWAY_EXITED` and an UnknownHostException naming a container ID, keep
+`--hostname localhost` together with `--network none` on the test container.
+Loopback warnings are expected in local mode. Keep the normal Spark cluster hostname intact.
+See [ADR-0019](adr/0019-return-risk-mlops-and-app.md) for the separate dependency dry run.
+
 ## Silver input checkpoint
 
 After Docker Desktop/WSL integration is enabled, start the stack with `make up-batch`;

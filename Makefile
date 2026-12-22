@@ -34,6 +34,22 @@ test: ## Run unit tests; use smoke-core for runtime integration
 
 check: lint test ## Run lint and unit tests
 
+.PHONY: check-risk-pins test-risk-ddl
+check-risk-pins: ## Resolve M0 pins on Python 3.11 without installing ML packages
+	docker run --rm -i python:3.11.11-slim-bookworm sh -ec \
+		'cat >/tmp/requirements.txt; python -m pip install --dry-run --only-binary=:all: --no-cache-dir -r /tmp/requirements.txt' \
+		< docker/requirements-return-risk.txt
+
+test-risk-ddl: ## Verify fresh and upgraded risk schemas on isolated PostgreSQL
+	sh docker/batch/test-risk-ddl.sh
+
+.PHONY: test-risk-iceberg
+test-risk-iceberg: ## Exercise Gold migration in an isolated Spark local catalog
+	docker build -f docker/images/Dockerfile.spark -t omnichannel/risk-ddl:3.5.5-iceberg1.9.2 .
+	docker run --rm -i --network none --hostname localhost --memory=2g --cpus=2 \
+		omnichannel/risk-ddl:3.5.5-iceberg1.9.2 \
+		python - < docker/batch/test_risk_iceberg.py
+
 
 .PHONY: config-core pull-core init-core smoke-core restart-core status-core
 config-core: ## Validate Compose without printing secrets
