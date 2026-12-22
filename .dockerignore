@@ -36,3 +36,7 @@ datahub/**/__pycache__/
 !ml/**
 ml/**/__pycache__/
 !docker/images/Dockerfile.dp5
+!docker/images/Dockerfile.app
+!app/
+!app/**
+app/**/__pycache__/

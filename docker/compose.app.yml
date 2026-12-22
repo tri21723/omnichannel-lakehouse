@@ -1,0 +1,33 @@
+services:
+  risk-app:
+    profiles: [app]
+    image: omnichannel/return-risk:app-v1
+    build:
+      context: ..
+      dockerfile: docker/images/Dockerfile.app
+    mem_limit: 384m
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: sources
+      PGUSER: app_ro
+      PGPASSWORD: ${APP_RO_DB_PASSWORD:?Run make env-app}
+      RISK_CACHE: /cache
+      RISK_SCOPE: ${RISK_SCOPE:-active}
+      RISK_TRINO_URL: ${RISK_TRINO_URL}
+      RISK_APP_URL: ${RISK_APP_URL}
+    ports:
+      - "127.0.0.1:${RISK_APP_HOST_PORT}:8086"
+    volumes:
+      - risk-cache:/cache:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://localhost:8086/healthz', timeout=5)"]
+      interval: 10s
+      timeout: 7s
+      retries: 9
+volumes:
+  risk-cache: {}

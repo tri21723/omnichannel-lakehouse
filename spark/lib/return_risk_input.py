@@ -33,7 +33,15 @@ FIELDS = {
 def worker(action: str, folder: Path, *args: str) -> None:
     env = {
         k: os.environ[k]
-        for k in ("PATH", "MLFLOW_TRACKING_URI", "RISK_REPORT_ROOT", "RISK_MODEL_NAME", "HOME")
+        for k in (
+            "PATH",
+            "MLFLOW_TRACKING_URI",
+            "RISK_REPORT_ROOT",
+            "RISK_MODEL_NAME",
+            "HOME",
+            "RISK_CACHE",
+            "RISK_MODEL_ALIAS",
+        )
     }
     env.update(
         PYTHONPATH=os.environ["RISK_PYTHONPATH"],

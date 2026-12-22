@@ -19,7 +19,7 @@ env: ## Generate local credentials; preserve an existing .env
 lint: ## Check Python, YAML and SQL
 	$(BIN)/ruff check .
 	$(BIN)/black --check .
-	$(BIN)/yamllint docker/compose.dp5.yml docker/compose.ml.yml ml/contracts/features.yaml generators/fixtures/ml.yaml docker/compose.ml-bronze-test.yml
+	$(BIN)/yamllint docker/compose.app.yml docker/compose.app-tools.yml docker/compose.dp5.yml docker/compose.ml.yml ml/contracts/features.yaml generators/fixtures/ml.yaml docker/compose.ml-bronze-test.yml
 	$(BIN)/yamllint .github .pre-commit-config.yaml .yamllint.yml generators/config.yaml generators/stream.yaml generators/fixtures/stream-small.yaml generators/fixtures/stream-bench.yaml generators/cdc.yaml docker/compose.core.yml docker/compose.batch.yml docker/compose.bronze-test.yml docker/compose.orchestration.yml docker/compose.query.yml docker/compose.stream.yml docker/compose.cdc.yml docker/compose.governance.yml
 	for script in docker/ml/*.sh docker/core/*.sh docker/batch/*.sh; do sh -n "$$script" || exit; done
 	for script in docker/stream/*.sh docker/cdc/*.sh docker/governance/*.sh; do bash -n "$$script" || exit; done
@@ -712,3 +712,58 @@ test-risk-recovery: build-dp5
 	$(DP5_DRIVER) $(DP5_ARGS) --test-recovery
 check-risk-trino:
 	$(PYTHON) docker/query/risk_parity.py --url $(TRINO_URL) --run-id $(RISK_RUN_ID) --day $(RISK_DATE) --version $(RISK_VERSION)
+
+APP = $(COMPOSE) -f docker/compose.app.yml --profile app
+APP_TOOLS = $(APP) -f docker/compose.app-tools.yml run --rm --no-deps risk-app python -m
+.PHONY: env-app build-app app-role prepare-app up-app up-candidate smoke-app parity-app
+env-app: env
+	$(PYTHON) docker/ml/env.py --app
+build-app: env-app
+	@docker image inspect omnichannel/return-risk:ml-v1 >/dev/null 2>&1 || $(MAKE) build-ml
+	$(APP) build risk-app
+app-role: env-app
+	$(PYTHON) docker/app/role.py $(COMPOSE) exec -T postgres sh -c 'psql -Xq -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d sources'
+prepare-app: build-app app-role
+	$(APP_TOOLS) app.prepare $(RISK_RUN_ID)
+up-app: build-app app-role
+	$(APP) up -d --no-deps --wait risk-app
+up-candidate: prepare-app
+	RISK_SCOPE=candidate $(APP) up -d --no-deps --wait risk-app
+smoke-app:
+	$(APP_TOOLS) app.check $(RISK_RUN_ID)
+parity-app:
+	RISK_SCOPE=candidate $(APP_TOOLS) app.check $(RISK_RUN_ID) --parity
+
+.PHONY: release-app verify-active
+release-app: build-dp5
+	DP5_TARGET=candidate $(DP5_DRIVER) $(DP5_ARGS) --verify
+	DP5_TARGET=active $(DP5_DRIVER) $(DP5_ARGS)
+	$(MAKE) up-app RISK_SCOPE=active
+verify-active:
+	DP5_TARGET=active $(DP5_DRIVER) $(DP5_ARGS) --verify
+
+.PHONY: browser-app
+browser-app:
+	APP_BROWSER_URL=http://127.0.0.1:$(shell sed -n 's/^RISK_APP_HOST_PORT=//p' .env) $(PYTHON) docker/app/browser.py
+
+.PHONY: app-stop-spark app-stop-query app-start-query app-start-ml app-memory
+app-stop-spark:
+	$(BATCH) stop spark-worker1 spark-worker2 spark-master
+app-stop-query:
+	$(QUERY) stop trino
+app-start-query:
+	$(QUERY) up -d --no-deps --wait trino
+app-start-ml:
+	$(ML_STACK) up -d --no-deps --wait mlflow
+app-memory:
+	@docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+
+.PHONY: test-app-degraded
+test-app-degraded: build-app
+	$(APP) run --rm --no-deps risk-app python -m app.degraded $(RISK_RUN_ID)
+
+.PHONY: check-active-trino app-start-spark
+check-active-trino:
+	$(PYTHON) docker/query/risk_parity.py --active --url $(TRINO_URL) --run-id $(RISK_RUN_ID) --day $(RISK_DATE) --version $(RISK_VERSION)
+app-start-spark:
+	$(BATCH) up -d --no-deps --wait spark-master spark-worker1 spark-worker2

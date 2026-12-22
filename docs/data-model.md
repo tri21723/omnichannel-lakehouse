@@ -236,3 +236,23 @@ Một run có tối đa một publication trong `candidate_risk_export_state`.
 Hai bảng `candidate_risk_customer_latest` và `candidate_risk_product_latest`
 giữ lịch sử cuối ngày chấm điểm, có thể chứa JSON null. Lọc
 `operational_state = 'OPEN'` trước khi xếp hạng và cộng giá trị theo currency.
+
+### M4 · Publication active và API
+
+Theo [ADR-0023](adr/0023-risk-serving.md), DP5 ở chế độ active áp dụng
+DDL M0 theo đúng tên bảng chính thức. Dữ liệu M3 vẫn tồn tại độc lập.
+Cùng run và candidate đã qua kiểm tra có cùng publication ID và hash nội
+dung, nhưng mỗi bảng Iceberg có snapshot riêng. Ledger active nằm ở
+`/runtime/ml/scoring/ledger.json`. Đọc snapshot từ đúng phạm vi.
+
+Control Tower tính doanh thu đơn theo ngày đặt, bỏ deleted/cancelled.
+Tiền hoàn theo ngày hoàn nằm trong cửa sổ, gồm cả hoàn của đơn cũ.
+Tỷ lệ hoàn 14 ngày dùng số đơn đã mature và quan sát hoàn trong horizon
+chia số đơn mature. Gom item về một dòng mỗi đơn trước khi join. Nếu có
+nhiều seller hoặc category, doanh thu đơn vào nhóm Mixed ở chiều tương ứng.
+Refund ghi theo seller và category thực tế của sản phẩm hoàn.
+
+`app_ro` được SELECT trên export_state, fact_orders, fact_order_items,
+fact_returns, dim_product và các bảng DP5 đã tạo. Không cấp SELECT trên
+dim_customer, không đọc Walmart. API không trả khóa khách hàng, tên, email
+hay hash PII. Không ghi kết quả mô phỏng xuống bảng prediction.

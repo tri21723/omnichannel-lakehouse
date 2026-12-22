@@ -188,6 +188,11 @@ make up-query check-risk-trino
 
 Xem [quy trình DP5](docs/runbook.md#dp5) và [quyết định tách dữ liệu M3](docs/adr/0022-risk-candidate.md).
 
+Đã có [Return Risk Guard](http://127.0.0.1:8086) với ba tab Control Tower,
+Return Risk Guard và What-If & Proof. Nếu đã phát hành M4 trên máy này,
+chạy `make up-core up-app`. Lần đầu làm theo [runbook M4](docs/runbook.md#return-risk-app).
+Xem [ảnh giao diện, latency và RAM](docs/benchmarks/return-risk-app.md).
+
 `make down` dừng mọi dịch vụ và **giữ volume**. Credential nằm trong `.env`; các lệnh smoke/verify
 chạy tuần tự (không chạy song song nhiều Spark driver).
 

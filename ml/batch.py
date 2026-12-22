@@ -232,6 +232,10 @@ if __name__ == "__main__":
             )
             client.delete_registered_model_alias(name, alias)
             check(alias not in client.get_registered_model(name).aliases, "Alias did not change")
+    elif action in ("promote", "release_check"):
+        from ml.promote import promote
+
+        promote(Path(folder), action == "promote")
     elif action == "resolve":
         resolve(Path(folder), *args)
     elif action == "score":

@@ -9,7 +9,12 @@ services:
       RISK_MODEL_NAME: ${RISK_MODEL_NAME}
       RISK_SCORING_ROOT: ${RISK_SCORING_ROOT}
       RISK_REPORT_ROOT: /reports
+      RISK_CACHE: /cache
+      RISK_MODEL_ALIAS: ${RISK_MODEL_ALIAS}
+      DP5_TARGET: ${DP5_TARGET:-candidate}
     volumes:
       - risk-reports:/reports:ro
+      - risk-cache:/cache:ro
 volumes:
   risk-reports: {}
+  risk-cache: {}

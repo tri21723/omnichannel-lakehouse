@@ -282,10 +282,12 @@ Mỗi bước có test, tài liệu, `make lint`, `make test` và commit Convent
 
 ### M4 · Ứng dụng
 
-- [ ] Dùng cùng candidate đã pin trong môi trường kiểm thử M3 và M4. Chỉ promote champion và công bố kết quả active sau khi kiểm tra vector và điểm batch/API đạt §10.
+[Ảnh giao diện, số đo và kết quả kiểm tra](benchmarks/return-risk-app.md) · [ADR-0023](adr/0023-risk-serving.md)
 
-- [ ] Tạo role `app_ro`, `docker/compose.app.yml`, `Dockerfile.app`, FastAPI trong `app/main.py`, `routers/`, `services/` và giao diện §6.
-- [ ] Test API, parity, cold-start, phân tách currency, thiếu dependency và truy cập dữ liệu khác run. Đo RAM, latency và lưu ảnh giao diện thực.
+- [x] Dùng cùng candidate đã pin trong môi trường kiểm thử M3 và M4. Chỉ promote champion và công bố kết quả active sau khi kiểm tra vector và điểm batch/API đạt §10.
+
+- [x] Tạo role `app_ro`, `docker/compose.app.yml`, `Dockerfile.app`, FastAPI trong `app/main.py`, `routers/`, `services/` và giao diện §6.
+- [x] Test API, parity, cold-start, phân tách currency, thiếu dependency và truy cập dữ liệu khác run. Đo RAM, latency và lưu ảnh giao diện thực.
 
 ### M5 · Tích hợp và phát hành MVP
 
@@ -342,7 +344,9 @@ make test-ml dataset-ml
 make train-ml ablation-ml verify-ml-model
 make test-ml-rollback report-ml
 make score-return-risk verify-return-risk
-make env-app build-app up-app smoke-app
+make up-candidate parity-app release-app
+make verify-active app-stop-spark
+make smoke-app test-app-degraded
 ```
 
 <a id="release"></a>

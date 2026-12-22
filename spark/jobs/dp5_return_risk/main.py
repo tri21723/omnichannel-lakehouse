@@ -1,4 +1,4 @@
-"""DP5 shadow publication. Uses an explicitly approved version, never promotes a model."""
+"""DP5 publishes candidates by default. Active publication requires M4 evidence."""
 
 import argparse
 import logging
@@ -11,6 +11,7 @@ from spark.lib.bronze import event, snapshot
 from spark.lib.return_risk import check
 from spark.lib.return_risk_input import preflight, worker
 from spark.lib.return_risk_publish import BOUNDARIES, TABLE, InterruptedPublication, migrate, run
+from spark.lib.risk_release import ACTIVE, stage
 from spark.lib.session import get_spark
 from spark.lib.warehouse_input import parse_run_date
 
@@ -56,16 +57,25 @@ def main():
     parse_run_date(args.run_date)
     if not re.fullmatch("[0-9a-f]{20}", args.run_id) or not args.model_version.isdecimal():
         parser.error("Invalid run or version")
-    root = Path(os.environ["RISK_SCORING_ROOT"]) / "candidate"
+    root = Path(os.environ["RISK_SCORING_ROOT"])
+    if not ACTIVE:
+        root = root / "candidate"
     root.mkdir(parents=True, exist_ok=True)
     spark = get_spark(app_name="dp5_return_risk")
     try:
         inputs, layers = preflight(spark, args)
+        if ACTIVE:
+            source = stage(root, args, inputs)
         migrate(spark, args.verify)
         if args.test_recovery:
             recovery(spark, args, inputs, layers, root)
         else:
-            run(spark, args, inputs, layers, root, fail_after=args.fail_after)
+            record = run(spark, args, inputs, layers, root, fail_after=args.fail_after)
+            if ACTIVE and not args.verify:
+                worker("promote", source)
+                event(
+                    "dp5_champion", publication=record["publication_id"], version=args.model_version
+                )
     finally:
         spark.stop()
 

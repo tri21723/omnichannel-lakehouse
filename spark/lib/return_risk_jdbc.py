@@ -20,10 +20,12 @@ from spark.lib.return_risk import (
     normalize,
     reconcile,
 )
+from spark.lib.risk_release import PREFIX as TARGET
 from spark.lib.warehouse_jdbc import parse_ddl_statements, writer_connection
 
 SQL = Path(__file__).resolve().parents[2] / "sql" / "postgres" / "004_return_risk.sql"
-PREFIX = "warehouse.candidate_"
+
+PREFIX = "warehouse." + TARGET
 
 
 @contextmanager
@@ -57,9 +59,7 @@ def execute(conn, sql, *params, read=False):
 
 def migration(conn, *, verify=False):
     for sql in parse_ddl_statements(SQL):
-        sql = sql.replace("warehouse.", PREFIX).replace(
-            "risk_queue_idx", "candidate_risk_queue_idx"
-        )
+        sql = sql.replace("warehouse.", PREFIX).replace("risk_queue_idx", TARGET + "risk_queue_idx")
         if not verify:
             execute(conn, sql)
         if not sql.startswith("CREATE TABLE"):

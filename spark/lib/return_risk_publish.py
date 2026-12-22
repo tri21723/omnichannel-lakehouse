@@ -21,9 +21,10 @@ from spark.lib.return_risk import (
 )
 from spark.lib.return_risk_input import materialize, worker
 from spark.lib.return_risk_jdbc import dp4_pin, migration, publish, state, transaction
+from spark.lib.risk_release import ACTIVE, PREFIX
 from spark.lib.warehouse_input import normalize_utc_timestamp
 
-TABLE = "lh.gold.candidate_" + PRED
+TABLE = "lh.gold." + PREFIX + PRED
 DDL = Path(__file__).resolve().parents[2] / "sql" / "iceberg" / "return_risk_contract.sql"
 BOUNDARIES = (
     "prepared",
@@ -153,7 +154,8 @@ def run(spark, args, inputs, layers, root: Path, *, fail_after=None):
         check({k: v for k, v in pins.items() if k != "model"} == inputs, "Stale database pins")
     else:
         check(not args.verify, "Missing completed candidate")
-        worker("resolve", folder, args.model_version, args.model_alias)
+        if not ACTIVE:
+            worker("resolve", folder, args.model_version, args.model_alias)
         pins = dict(inputs, model=json.loads((folder / "model.json").read_text()))
         saved = dict(
             status="PREPARED",

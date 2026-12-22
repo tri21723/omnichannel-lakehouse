@@ -11,14 +11,16 @@ def settings(text: str) -> dict:
     )
 
 
-def initialize(path: Path, example: Path) -> None:
+def initialize(path: Path, example: Path, *, app: bool = False) -> None:
     text = path.read_text()
     values = settings(text)
     defaults = settings(example.read_text())
     for k, v in defaults.items():
-        if not k.startswith(("MLFLOW_", "RISK_")) or values.get(k):
+        if not (
+            k.startswith(("MLFLOW_", "RISK_")) or (app and k == "APP_RO_DB_PASSWORD")
+        ) or values.get(k):
             continue
-        if k == "MLFLOW_S3_SECRET_KEY":
+        if k in ("MLFLOW_S3_SECRET_KEY", "APP_RO_DB_PASSWORD"):
             v = secrets.token_hex(32)
         if not v:
             raise ValueError(f"Missing {k}, run make env first")
@@ -34,4 +36,6 @@ def initialize(path: Path, example: Path) -> None:
 
 
 if __name__ == "__main__":
-    initialize(Path(".env"), Path(".env.example"))
+    import sys
+
+    initialize(Path(".env"), Path(".env.example"), app="--app" in sys.argv)

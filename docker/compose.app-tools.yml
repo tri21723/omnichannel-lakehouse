@@ -1,0 +1,14 @@
+services:
+  risk-app:
+    user: "0:0"
+    mem_limit: 1024m
+    volumes:
+      - risk-cache:/cache
+      - lakehouse-config:/runtime:ro
+      - risk-reports:/reports:ro
+    environment:
+      RISK_SCORING_ROOT: ${RISK_SCORING_ROOT}
+      RISK_REPORT_ROOT: /reports
+volumes:
+  lakehouse-config: {}
+  risk-reports: {}

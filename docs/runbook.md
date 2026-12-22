@@ -753,3 +753,62 @@ image ML và Spark tương ứng trước khi build DP5.
   NaN vào JSON. Ghép item theo cả thời điểm và khóa đơn để tránh hai cột
   order_ts trùng tên. Trong Trino dùng ON tường minh khi lấy p.* để giữ
   hai cột định danh chung của publication.
+
+<a id="return-risk-app"></a>
+## M4 · Ứng dụng local
+
+Dùng WSL với Docker Compose từ thư mục gốc. Nếu đã phát hành, chỉ cần
+`make up-core up-app` để mở [ứng dụng](http://127.0.0.1:8086).
+Cần giữ volume PostgreSQL và risk-cache. Kiểm tra `/healthz` để biết
+các run mô phỏng được và trạng thái Trino. Chỉ dùng local.
+
+### Lần đầu sau M3
+
+Cần candidate v1 đã chấm, attempt M3 và báo cáo M2 còn nguyên.
+Giữ nguyên RISK_RUN_ID, RISK_DATE và RISK_VERSION giữa các lệnh.
+
+```sh
+make up-batch up-ml
+make up-candidate
+make parity-app
+make release-app
+make verify-active
+make app-stop-spark
+make smoke-app test-app-degraded
+make up-query check-active-trino
+```
+
+- `env-app` bổ sung cấu hình thiếu từ .env.example và giữ mật khẩu cũ.
+  `app-role` dùng psql qua stdin, không cấp quyền ghi. Không truyền file
+  .env cho container phục vụ. `up-candidate` khởi động bản thử nghiệm
+  trên cùng cổng với active. Không chạy đồng thời hai phiên bản.
+- Nếu `parity-app` báo drift, dừng phát hành. Kiểm tra phiên bản image,
+  projection, feature policy và digest. Không sửa file parity thủ công.
+  `release-app` tự chạy lại verify candidate, ghi active, promote rồi
+  khởi động ứng dụng active. Nếu gián đoạn, xem [ADR-0023](adr/0023-risk-serving.md).
+- Khi Trino tắt, snapshot inspector báo chưa sẵn sàng. MLflow có thể tắt
+  sau phát hành. Nếu thiếu cache, dùng `make prepare-app up-app` với
+  đúng artifact và runtime M3. Trường hợp không có bundle phù hợp, các
+  trang tổng quan và hàng đợi vẫn đọc PostgreSQL. Khi DP4 đi trước DP5,
+  API risk trả 409. Kiểm tra pin theo run trước khi chạy lại pipeline.
+- Truy vấn nhóm có thể timeout khi dùng subquery tương quan trên từng đơn.
+  Giữ bước gom item trước khi join. Không tăng statement timeout của app_ro.
+- `make browser-app` dùng Playwright Python và Chromium đã cài trên host.
+  Có thể đặt CHROMIUM_PATH. Lệnh ghi lại ba ảnh trong docs/benchmarks.
+  Đặt APP_OFFLINE=trino, mlflow hoặc both khi các dịch vụ tương ứng đã
+  tắt để kiểm tra mà không thay ảnh. Dùng `make app-stop-query down-ml`
+  và `make app-start-query app-start-ml` cho các service đã tạo từ trước.
+  `make app-memory` hiển thị mẫu RAM tại thời điểm đo.
+
+### Truy vấn
+
+`GET /api/v1/provenance` liệt kê dataset. Thêm `?run_id=a357ac39beb97a574d58`
+để đọc pin cụ thể. Các endpoint theo dataset khác bắt buộc có run_id.
+`GET /api/v1/risk-guard/orders` hỗ trợ k (1–3000), page, size, tier, channel,
+category, currency, sort (risk, deadline hoặc exposure). Exposure cần đúng
+một currency. Nhấn mã đơn để xem lý do và mở mô phỏng.
+
+`POST /api/v1/risk-guard/simulate` nhận JSON gồm run_id, channel, order_id
+và tùy chọn qty 1–999, discount dạng tỷ lệ 0–1, next_day boolean. Bỏ qua
+các tùy chọn để tái hiện điểm cũ. Đặt next_day=true để thử đơn mới sau ngày
+chốt. Giá trị trên giao diện dùng phần trăm và được đổi thành tỷ lệ trước khi gửi.

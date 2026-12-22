@@ -1,0 +1,13 @@
+BEGIN;
+SELECT format('CREATE ROLE app_ro LOGIN PASSWORD %L', :'password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname='app_ro') \gexec
+ALTER ROLE app_ro SET default_transaction_read_only = on;
+ALTER ROLE app_ro SET statement_timeout = '8s';
+GRANT CONNECT ON DATABASE sources TO app_ro;
+GRANT USAGE ON SCHEMA warehouse TO app_ro;
+GRANT SELECT ON warehouse.export_state, warehouse.fact_orders, warehouse.fact_returns,
+    warehouse.fact_order_items, warehouse.dim_product TO app_ro;
+SELECT format('GRANT SELECT ON warehouse.%I TO app_ro', tablename)
+FROM pg_tables WHERE schemaname='warehouse'
+AND tablename ~ '^(candidate_)?(risk_export_state|risk_customer_latest|risk_product_latest|pred_order_return_risk|risk_order_features)$' \gexec
+COMMIT;

@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="vi">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Omni / Merchant Intelligence</title>
+        <link rel="stylesheet" href="/style.css" />
+        <script src="/chart.js" defer></script>
+        <script src="/main.js" defer></script>
+    </head>
+    <body>
+        <header>
+            <div class="wrap bar">
+                <div class="brand">
+                    <svg width="32" height="32" viewBox="0 0 32 32">
+                        <rect fill="#65dfc2" width="32" height="32" rx="9" />
+                        <path
+                            d="M8 21V15M15 24V8M22 19V11"
+                            stroke="#102e37"
+                            stroke-width="4"
+                            stroke-linecap="round"
+                        /></svg
+                    >Omni
+                </div>
+                <nav>
+                    <button data-tab="0">Control Tower</button
+                    ><button data-tab="1">Return Risk Guard</button
+                    ><button data-tab="2">What-If & Proof</button>
+                </nav>
+                <div id="status">Đang kết nối…</div>
+            </div>
+        </header>
+        <main class="wrap">
+            <section class="bar hero">
+                <div>
+                    <div class="kicker">MERCHANT INTELLIGENCE</div>
+                    <h1 id="title">Tổng quan kinh doanh</h1>
+                </div>
+                <label>Dataset<select id="run"></select></label>
+            </section>
+            <details id="pins">
+                <summary id="meta">Đang tải dữ liệu…</summary>
+                <div id="source"></div>
+            </details>
+            <div id="message" role="status"></div>
+            <section id="tower" hidden>
+                <div class="bar">
+                    <h2 id="period"></h2>
+                    <div class="tabs" id="currencies"></div>
+                </div>
+                <div id="cards" class="cards"></div>
+                <div class="pair">
+                    <article>
+                        <div class="bar">
+                            <h2>Doanh thu theo ngày</h2>
+                            <small id="unit"></small>
+                        </div>
+                        <div class="chart"><canvas id="trend"></canvas></div>
+                    </article>
+                    <article>
+                        <h2>Doanh thu theo kênh</h2>
+                        <div id="channels"></div>
+                    </article>
+                </div>
+                <article>
+                    <div class="bar">
+                        <h2>Hiệu quả bán hàng</h2>
+                        <select id="dimension" aria-label="Phân nhóm">
+                            <option value="channel">Kênh bán</option>
+                            <option value="category">Danh mục</option>
+                            <option value="seller">Người bán</option>
+                            <option value="day">Ngày</option>
+                        </select>
+                    </div>
+                    <div id="breakdown"></div>
+                </article>
+                <p>
+                    Doanh thu loại đơn hủy và đã xóa. Tiền hoàn ghi theo ngày phát sinh. Tỷ lệ hoàn
+                    14 ngày chỉ tính trên đơn đã đủ thời gian quan sát.
+                </p>
+            </section>
+            <section id="guard" hidden>
+                <form id="filters">
+                    <label
+                        >Top K<input name="k" type="number" min="1" max="3000" value="100" required
+                    /></label>
+                    <label>Kênh<select name="channel"></select></label
+                    ><label>Danh mục<select name="category"></select></label>
+                    <label
+                        >Mức rủi ro<select name="tier">
+                            <option value="">Tất cả</option>
+                            <option value="high">Cao</option>
+                            <option value="medium">Vừa</option>
+                            <option value="low">Thấp</option>
+                        </select></label
+                    >
+                    <label
+                        >Tiền tệ<select name="currency">
+                            <option value="">Tất cả</option>
+                            <option>USD</option>
+                            <option>VND</option>
+                        </select></label
+                    >
+                    <label
+                        >Sắp xếp<select name="sort">
+                            <option value="risk">Điểm cao nhất</option>
+                            <option value="deadline">Sắp hết hạn</option>
+                            <option value="exposure">Giá trị kỳ vọng</option>
+                        </select></label
+                    ><button class="primary">Áp dụng</button>
+                </form>
+                <div class="cards" id="counts"></div>
+                <article>
+                    <div class="bar">
+                        <h2>Đơn đang mở</h2>
+                        <small>Chọn một đơn để xem lý do</small>
+                    </div>
+                    <div id="list"></div>
+                    <div class="bar">
+                        <button id="prev">← Trước</button><small id="page"></small
+                        ><button id="next">Tiếp →</button>
+                    </div>
+                </article>
+                <p>
+                    Giá trị kỳ vọng dựa trên điểm tại lúc đặt và giả định hoàn toàn phần. Tổng chỉ
+                    tính trên các đơn đã chọn, không dự báo rủi ro còn lại.
+                </p>
+            </section>
+            <section id="proof" hidden>
+                <article id="sim"></article>
+                <div class="pair">
+                    <article>
+                        <h2>So sánh thí nghiệm</h2>
+                        <p id="seed"></p>
+                        <div id="metrics"></div>
+                    </article>
+                    <article>
+                        <h2>Hiệu chuẩn E5</h2>
+                        <div class="chart"><canvas id="curve"></canvas></div>
+                    </article>
+                </div>
+                <article>
+                    <div class="bar">
+                        <h2>Iceberg snapshots</h2>
+                        <button id="inspect">Kiểm tra Trino ↗</button>
+                    </div>
+                    <div id="snap"></div>
+                </article>
+            </section>
+        </main>
+        <dialog id="drawer">
+            <button id="close" aria-label="Đóng">×</button>
+            <div id="order"></div>
+        </dialog>
+    </body>
+</html>

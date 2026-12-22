@@ -1,4 +1,4 @@
-"""Read-only candidate comparison through the two Trino connectors."""
+"""Read-only publication comparison through the two Trino connectors."""
 
 import argparse
 import json
@@ -13,6 +13,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     for name in ("url", "run-id", "day", "version"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--active", action="store_true")
     args = parser.parse_args()
     day = date.fromisoformat(args.day)
     if not re.fullmatch("[a-f0-9]{20}", args.run_id) or not args.version.isdecimal():
@@ -22,7 +23,8 @@ def main() -> None:
     fields = ", ".join(columns)
     if "_record_hash" not in columns:
         raise ValueError("Missing prediction contract")
-    pred = "candidate_pred_order_return_risk"
+    prefix = "" if args.active else "candidate_"
+    pred = prefix + "pred_order_return_risk"
     scope = f"_dataset_run_id='{args.run_id}'"
     sql = f"""
     WITH history AS (
@@ -35,7 +37,7 @@ def main() -> None:
       UNION ALL
       (SELECT * FROM serving EXCEPT ALL SELECT * FROM history)
     ), queue AS (
-      SELECT p.* FROM serving p JOIN postgresql.warehouse.candidate_risk_export_state s
+      SELECT p.* FROM serving p JOIN postgresql.warehouse.{prefix}risk_export_state s
       ON p._dataset_run_id=s._dataset_run_id AND p._scoring_publication_id=s._scoring_publication_id
       WHERE p.operational_state='OPEN'
     )
