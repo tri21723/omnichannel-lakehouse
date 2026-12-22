@@ -64,6 +64,16 @@ def test_fk_table_order_and_ddl_alignment():
     assert sql_text.count("?") == len(TABLE_COLUMNS["fact_orders"])
 
 
+def test_bind_jdbc_only_resolves_the_required_null_type():
+    ps = MagicMock()
+    bind_jdbc_value(ps, object(), 1, "USD", "str")
+    ps.setString.assert_called_once_with(1, "USD")
+    jvm = _fake_jvm()
+    jvm.java.sql.Types = SimpleNamespace(NUMERIC=2)
+    bind_jdbc_value(ps, jvm, 2, None, "decimal")
+    ps.setNull.assert_called_once_with(2, 2)
+
+
 def test_bind_jdbc_value_preserves_decimal_date_bool_and_utc_timestamp():
     ps = MagicMock()
     jvm = _fake_jvm()

@@ -252,18 +252,18 @@ def bind_jdbc_value(
     dtype: str,
 ) -> None:
     """Bind one typed column value to a JDBC PreparedStatement parameter."""
-    sql_types = jvm.java.sql.Types
     if value is None:
+        # Each Java field lookup crosses Py4J. Resolve only the requested NULL type.
         null_map = {
-            "str": sql_types.VARCHAR,
-            "int": sql_types.INTEGER,
-            "bigint": sql_types.BIGINT,
-            "bool": sql_types.BOOLEAN,
-            "decimal": sql_types.NUMERIC,
-            "date": sql_types.DATE,
-            "timestamptz": sql_types.TIMESTAMP_WITH_TIMEZONE,
+            "str": "VARCHAR",
+            "int": "INTEGER",
+            "bigint": "BIGINT",
+            "bool": "BOOLEAN",
+            "decimal": "NUMERIC",
+            "date": "DATE",
+            "timestamptz": "TIMESTAMP_WITH_TIMEZONE",
         }
-        ps.setNull(index, null_map[dtype])
+        ps.setNull(index, getattr(jvm.java.sql.Types, null_map[dtype]))
         return
 
     if dtype == "str":
