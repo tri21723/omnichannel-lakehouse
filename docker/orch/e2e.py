@@ -22,6 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 API = os.environ.get("AIRFLOW_E2E_API", "http://localhost:8080")
@@ -128,12 +129,26 @@ def unexpected_changes(
     return sorted(set(changed) - set(allowed or []))
 
 
+def validate_ingest(backfill, run_id, start, end):
+    if (
+        backfill["dag_id"] != "batch_daily"
+        or backfill["dag_run_conf"] != {"dataset_run_id": run_id}
+        or backfill["reprocess_behavior"] != "failed"
+        or any(
+            datetime.fromisoformat(backfill[key]) != datetime.fromisoformat(day + "T00:00:00Z")
+            for key, day in (("from_date", start), ("to_date", end))
+        )
+    ):
+        raise ValueError("Backfill does not match the requested initial ingest")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--from-date", default="2026-01-01")
     parser.add_argument("--to-date", default="2026-01-03")
     parser.add_argument("--reprocess", choices=("none", "completed", "failed"), default="failed")
+    parser.add_argument("--follow-ingest", type=int)
     parser.add_argument("--timeout", type=int, default=7200)
     parser.add_argument("--expect-unchanged", action="store_true")
     parser.add_argument(
@@ -148,24 +163,32 @@ def main(argv=None) -> int:
         parser.error("--run-id must be 20 lowercase hex characters")
 
     client = Client()
-    # Backfill runs stay queued on a paused DAG. Unpausing is safe: end_date (2026-01-03)
-    # is in the past and catchup=False, so the scheduler creates no automatic run.
-    client.call("PATCH", "/api/v2/dags/batch_daily", {"is_paused": False})
-    before = ledger_hashes()
     started = time.monotonic()
-    backfill = client.call(
-        "POST",
-        "/api/v2/backfills",
-        {
-            "dag_id": "batch_daily",
-            "from_date": f"{args.from_date}T00:00:00Z",
-            "to_date": f"{args.to_date}T00:00:00Z",
-            "dag_run_conf": {"dataset_run_id": args.run_id},
-            "reprocess_behavior": args.reprocess,
-            "max_active_runs": 1,
-        },
-    )
-    emit("e2e_backfill_created", backfill_id=backfill["id"], reprocess=args.reprocess)
+    if args.follow_ingest is not None:
+        if args.expect_unchanged or args.reprocess != "failed" or args.allow_changed:
+            parser.error("Only initial ingest can be resumed without a pre-run ledger baseline")
+        backfill = client.call("GET", f"/api/v2/backfills/{args.follow_ingest}")
+        validate_ingest(backfill, args.run_id, args.from_date, args.to_date)
+        before = None
+        emit("e2e_ingest_resumed", backfill_id=backfill["id"])
+    else:
+        # Backfill runs stay queued on a paused DAG. Unpausing is safe: end_date (2026-01-03)
+        # is in the past and catchup=False, so the scheduler creates no automatic run.
+        client.call("PATCH", "/api/v2/dags/batch_daily", {"is_paused": False})
+        before = ledger_hashes()
+        backfill = client.call(
+            "POST",
+            "/api/v2/backfills",
+            {
+                "dag_id": "batch_daily",
+                "from_date": f"{args.from_date}T00:00:00Z",
+                "to_date": f"{args.to_date}T00:00:00Z",
+                "dag_run_conf": {"dataset_run_id": args.run_id},
+                "reprocess_behavior": args.reprocess,
+                "max_active_runs": 1,
+            },
+        )
+        emit("e2e_backfill_created", backfill_id=backfill["id"], reprocess=args.reprocess)
     wait_backfill(client, backfill["id"], args.timeout)
     duration = round(time.monotonic() - started, 1)
 
@@ -209,8 +232,12 @@ def main(argv=None) -> int:
                     "skipped": value.get("skipped"),
                 }
     after = ledger_hashes()
-    changed = sorted(name for name in after if before.get(name) != after[name])
-    unexpected = unexpected_changes(changed, args.expect_unchanged, args.allow_changed)
+    changed = (
+        sorted(name for name in after if before.get(name) != after[name])
+        if before is not None
+        else None
+    )
+    unexpected = unexpected_changes(changed or [], args.expect_unchanged, args.allow_changed)
     if unexpected:
         problems.append(f"ledgers changed on replay: {unexpected}")
     emit(

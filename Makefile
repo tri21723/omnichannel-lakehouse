@@ -420,6 +420,13 @@ e2e: ## Backfill batch_daily via Airflow: ingest, converging replay (only DP3 ma
 	$(ORCH) exec -T airflow python - --run-id $(E2E_RUN_ID) --reprocess completed --expect-unchanged --allow-changed dp3/publication/ledger.json < docker/orch/e2e.py
 	$(ORCH) exec -T airflow python - --run-id $(E2E_RUN_ID) --reprocess completed --expect-unchanged < docker/orch/e2e.py
 
+.PHONY: resume-e2e
+resume-e2e: ## Follow a timed-out initial ingest (BACKFILL_ID), then replay twice
+	@test -n "$(BACKFILL_ID)" || { echo "Set BACKFILL_ID to the initial ingest ID"; exit 2; }
+	$(ORCH) exec -T airflow python - --timeout 18000 --follow-ingest $(BACKFILL_ID) --run-id $(E2E_RUN_ID) < docker/orch/e2e.py
+	$(ORCH) exec -T airflow python - --timeout 18000 --run-id $(E2E_RUN_ID) --reprocess completed --expect-unchanged --allow-changed dp3/publication/ledger.json < docker/orch/e2e.py
+	$(ORCH) exec -T airflow python - --timeout 18000 --run-id $(E2E_RUN_ID) --reprocess completed --expect-unchanged < docker/orch/e2e.py
+
 .PHONY: iceberg-report
 ICEBERG_AS_OF ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 iceberg-report: ## Dry-run Iceberg retention report (ADR-0014); never expires or deletes anything
