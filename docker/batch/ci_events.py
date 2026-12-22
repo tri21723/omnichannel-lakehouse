@@ -6,6 +6,10 @@ import sys
 from pathlib import Path
 
 EVENTS = {
+    "risk_api_verified",
+    "dp5_preflight",
+    "dp5_verified",
+    "dp5_champion",
     "review_regressions_passed",
     "warehouse_review_regressions_passed",
     "silver_published",
@@ -306,6 +310,19 @@ def safe_events(lines):
         if item["event"] not in EVENTS:
             continue
         clean = {"event": item["event"]}
+        if item["event"] == "risk_api_verified":
+            proof = item.get("proof")
+            if not isinstance(proof, dict) or item.get("scope") not in ("candidate", "active"):
+                continue
+            clean["scope"] = item["scope"]
+            for field in ("orders", "http"):
+                if type(proof.get(field)) is int and proof[field] > 0:
+                    clean[field] = proof[field]
+            delta = proof.get("max_delta")
+            if type(delta) in (float, int) and 0 <= delta < 1e-6:
+                clean["max_delta"] = delta
+            yield clean
+            continue
         for key in ("batch_id", "attempt", "run_id"):
             if re.fullmatch(r"[a-f0-9]{20,32}", str(item.get(key, ""))):
                 clean[key] = item[key]
@@ -313,7 +330,7 @@ def safe_events(lines):
             r"[a-f0-9]{64}", item["input_id"]
         ):
             clean["input_id"] = item["input_id"]
-        for digest_key in ("export_id", "gold_publication_id"):
+        for digest_key in ("export_id", "gold_publication_id", "publication_id", "publication"):
             if isinstance(item.get(digest_key), str) and re.fullmatch(
                 r"[a-f0-9]{64}", item[digest_key]
             ):

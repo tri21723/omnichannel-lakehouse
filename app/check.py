@@ -157,7 +157,11 @@ def test(run, parity):
     if parity:
         require(SCOPE == "candidate", "Expected candidate scope")
         save(CACHE / rec["publication_id"] / "parity.json", proof)
-    print(json.dumps(dict(proof=proof, first_ms=cold, warm_ms=timing, scope=SCOPE)))
+    print(
+        json.dumps(
+            dict(event="risk_api_verified", proof=proof, first_ms=cold, warm_ms=timing, scope=SCOPE)
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -338,3 +338,22 @@ def test_governance_events_keep_check_names_counts_and_digests_only():
         },
         {"event": "g1_negative_finished", "edge_removed": False, "ok": True},
     ]
+
+
+def test_mlops_drops_payload_and_free_text():
+    proof = {"orders": 6000, "http": 50, "max_delta": 0.0, "payload": "sensitive"}
+    log = [
+        json.dumps({"event": "risk_api_verified", "scope": "active", "proof": proof}),
+        json.dumps({"event": "dp5_verified", "publication_id": "a" * 64, "features": "sensitive"}),
+        json.dumps({"event": "risk_api_verified", "scope": "sensitive", "proof": proof}),
+    ]
+    assert list(module.safe_events(log)) == [
+        {
+            "event": "risk_api_verified",
+            "scope": "active",
+            "orders": 6000,
+            "http": 50,
+            "max_delta": 0.0,
+        },
+        {"event": "dp5_verified", "publication_id": "a" * 64},
+    ]

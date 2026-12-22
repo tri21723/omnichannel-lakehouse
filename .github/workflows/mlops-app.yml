@@ -1,0 +1,44 @@
+name: Return risk release rehearsal
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mlops-app
+  cancel-in-progress: false
+jobs:
+  rehearsal:
+    # Fresh machine for the 120-day data set, Spark, Airflow and DataHub images.
+    runs-on: [self-hosted, linux, x64, mlops-disposable]
+    timeout-minutes: 1440
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate platform and DAG contracts
+        run: |
+          sh docker/batch/ci_run.sh make setup check env-orch env-app env-gov
+          sh docker/batch/ci_run.sh make build-generator build-orch build-ml build-gov test-dags
+      - name: Regression and isolated ML fixture
+        run: |
+          sh docker/batch/ci_run.sh make up-risk-orch e2e
+          sh docker/batch/ci_run.sh make m5-pause-orch up-batch prepare-ml-fixture
+      - name: Train and validate the frozen candidate
+        run: |
+          sh docker/batch/ci_run.sh make up-ml test-ml dataset-ml train-ml ablation-ml verify-ml-model
+          sh docker/batch/ci_run.sh make test-risk-recovery verify-return-risk
+          sh docker/batch/ci_run.sh make down-ml up-risk-orch test-risk-dag m5-pause-orch
+      - name: Verify parity before local activation
+        run: |
+          sh docker/batch/ci_run.sh make up-ml up-batch up-candidate parity-app release-app verify-active
+          sh docker/batch/ci_run.sh make app-stop-spark up-query check-active-trino smoke-app test-app-degraded
+      - name: Validate completed publication lineage
+        run: |
+          sh docker/batch/ci_run.sh make m5-pause-demo up-gov gov-refresh
+          sh docker/batch/ci_run.sh make gov-assert G1_ARGS=--optional-chains
+          sh docker/batch/ci_run.sh make gov-idempotency
+      - if: always()
+        run: sh docker/batch/ci_run.sh make m5-pause-demo down
