@@ -35,7 +35,45 @@ The one-shot generator runs with its own S3/DB credentials and a 512MB limit.
 It writes local artifacts to the `generator-data` named volume. It does not start
 Spark or other batch services. Core must already be initialized and healthy.
 
-## Dataset contract
+## Return-risk fixture (M1A)
+
+[ml.yaml](../generators/fixtures/ml.yaml) opts into `batch-v2-ml`. Uniform runs keep the
+exact v1 serialization. The ML run ID hashes the complete normalized configuration and
+contract. The input shape stays one item per order. Returns refund the full discounted
+amount after 1–14 days. The discount uses two-decimal half-even rounding before the
+synthetic Lazada scale. Separate seeded streams control timing, quantity, price, discount,
+return and delay. No probability, latent effect or class label is added to order payloads.
+
+Customer sampling uses weights 60/10/30 for buyers seen in the past seven days (including
+earlier draws today), new buyers and older buyers. Empty groups are excluded. Seller 0
+receives the configured hot-seller probability, with multiple stable SKUs per seller.
+The logit combines category, latent SKU/seller/customer effects, quantity, relative price,
+discount, channel, seasonality and noise. The intercept adjustment of −0.96 was calibrated
+on development draws. `ml.target_return_rate` is an approximate population target. The
+legacy `return_rate` controls only uniform generation.
+
+Each v2 channel in stream_manifest.json adds `daily_truth` by UTC order date. It reports
+distinct orders, items, customers, products and return lines before physical duplicates.
+The generator recomputes these counts from JSONL. Walmart COPY checks all rows against the
+same export. Customers and products may repeat across days, so do not sum their daily
+counts to estimate the full pool. See [M1A evidence](generator-validation.md#m1a).
+
+Run in an isolated Compose project with ephemeral credentials, no host ports and no
+shared stack data. The probe builds pinned images and needs Docker plus Python 3.11+.
+
+```sh
+make test-ml-bronze
+make test-ml-bronze ML_DAYS=120 ML_BRONZE_SCOPE=edges
+make test-ml-bronze ML_DAYS=120 ML_BRONZE_SCOPE=all
+```
+
+The first command replays every slice of a one-day fixture. The second checks every
+source day but commits and replays only the first and last dates. The third commits
+and replays every daily slice and takes substantially longer. All modes use real MinIO,
+PostgreSQL and Spark local with a temporary Iceberg Hadoop catalog. Use `make build-generator`
+and `make build-batch` before processing v2 on the regular Lakekeeper stack.
+
+## Default batch-v1 dataset contract
 
 - 3 days × 1,000 unique orders × 5 channels = 15,000 unique orders by default.
 - dup_rate=0.04 adds 600 duplicate rows => 15,600 physical rows, 3,120 per channel.

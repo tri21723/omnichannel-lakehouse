@@ -1,6 +1,5 @@
 """Reproducible synthetic orders; no wall clock or process-randomized hash()."""
 
-import hashlib
 import random
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone
@@ -8,28 +7,30 @@ from decimal import Decimal
 
 from faker import Faker
 
-from generators.common.config import GeneratorConfig
-
-
-def stable_seed(*parts: object) -> int:
-    return int.from_bytes(hashlib.sha256(repr(parts).encode()).digest()[:8], "big")
+from generators.common.config import GeneratorConfig, stable_seed
+from generators.common.return_model import ReturnModel
 
 
 def daily_orders(config: GeneratorConfig, channel: str, day: int) -> Iterator[dict]:
-    """Yield canonical unique orders. Skew and returns have exact rounded counts."""
+    """Preserve the v1 random draw sequence. Only v1 has exact rounded return counts."""
     count = config.orders_per_day_per_channel
     rng = random.Random(stable_seed(config.seed, channel, day))
-    hot = set(rng.sample(range(count), round(count * config.skew_top_seller_share)))
-    returned = set(rng.sample(range(count), round(count * config.return_rate)))
+    model = ReturnModel(config, channel, day) if config.ml else None
+    if model is None:
+        hot = set(rng.sample(range(count), round(count * config.skew_top_seller_share)))
+        returned = set(rng.sample(range(count), round(count * config.return_rate)))
+    run_id = config.run_id
     start = datetime.combine(config.start_date, datetime.min.time(), UTC)
     day_start = start + timedelta(days=day)
     fake = Faker("en_US")
     for index in range(count):
-        oid = f"{config.run_id}-{channel}-{day:03d}-{index:07d}"
-        cid = f"{config.run_id}-{channel}-c{index % max(1, count // 5):07d}"
-        product = 0 if index in hot else rng.randint(1, 19)
-        pid = f"{config.run_id}-{channel}-p{product:02d}"
-        seller = f"{channel}-s{product:02d}"
+        draw = model.draw(index) if model else None
+        oid = f"{run_id}-{channel}-{day:03d}-{index:07d}"
+        buyer = draw.customer if draw else index % max(1, count // 5)
+        cid = f"{run_id}-{channel}-c{buyer:07d}"
+        product = draw.product if draw else (0 if index in hot else rng.randint(1, 19))
+        pid = f"{run_id}-{channel}-p{product:02d}"
+        seller = f"{channel}-s{draw.seller if draw else product:02d}"
         fake.seed_instance(stable_seed(config.seed, cid))
         customer = {
             "customer_id": cid,
@@ -38,21 +39,23 @@ def daily_orders(config: GeneratorConfig, channel: str, day: int) -> Iterator[di
             "country": "VN",
             "updated_ts": start.isoformat(),
         }
-        ts = day_start + timedelta(seconds=rng.randrange(86400))
-        qty = rng.randint(1, 4)
-        unit_price = Decimal(rng.randint(100, 20000)) / 100
+        ts = day_start + timedelta(seconds=draw.seconds if draw else rng.randrange(86400))
+        qty = draw.qty if draw else rng.randint(1, 4)
+        unit_price = draw.price if draw else Decimal(rng.randint(100, 20000)) / 100
+        discount = draw.discount if draw else Decimal(0)
         currency = "USD"
         if channel == "lazada":
             currency = "VND"
             unit_price *= 25000  # Synthetic price scale, not an FX conversion rate.
-        amount = unit_price * qty
+            discount *= 25000
+        amount = unit_price * qty - discount
         item = {
             "line_no": 1,
             "product_id": pid,
             "seller_id": seller,
             "qty": qty,
             "unit_price": f"{unit_price:.2f}",
-            "discount": "0.00",
+            "discount": f"{discount:.2f}",
             "product": {
                 "product_id": pid,
                 "seller_id": seller,
@@ -63,14 +66,15 @@ def daily_orders(config: GeneratorConfig, channel: str, day: int) -> Iterator[di
             },
         }
         returns = []
-        if index in returned:
+        delay = draw.delay if draw else (rng.randint(1, 14) if index in returned else None)
+        if delay is not None:
             returns.append(
                 {
                     "return_id": f"r-{oid}",
                     "return_line_no": 1,
                     "order_id": oid,
                     "line_no": 1,
-                    "return_ts": (ts + timedelta(days=rng.randint(1, 14))).isoformat(),
+                    "return_ts": (ts + timedelta(days=delay)).isoformat(),
                     "reason": "changed_mind",
                     "refund_amount": f"{amount:.2f}",
                 }

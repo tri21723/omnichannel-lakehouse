@@ -137,4 +137,6 @@ def load(root: Path, connection, *, verify_only: bool = False) -> dict:
             result[table] = {"rows": expected, "changed": changed}
         if result["orders"]["rows"] != manifest["channels"]["walmart"]["unique_orders"]:
             raise ValueError("Walmart order count differs from manifest")
+        if result["returns"]["rows"] != manifest["channels"]["walmart"]["return_orders"]:
+            raise ValueError("Walmart return count differs from manifest")
     return result

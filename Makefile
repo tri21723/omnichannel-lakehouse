@@ -19,6 +19,7 @@ env: ## Generate local credentials; preserve an existing .env
 lint: ## Check Python, YAML and SQL
 	$(BIN)/ruff check .
 	$(BIN)/black --check .
+	$(BIN)/yamllint generators/fixtures/ml.yaml docker/compose.ml-bronze-test.yml
 	$(BIN)/yamllint .github .pre-commit-config.yaml .yamllint.yml generators/config.yaml generators/stream.yaml generators/fixtures/stream-small.yaml generators/fixtures/stream-bench.yaml generators/cdc.yaml docker/compose.core.yml docker/compose.batch.yml docker/compose.bronze-test.yml docker/compose.orchestration.yml docker/compose.query.yml docker/compose.stream.yml docker/compose.cdc.yml docker/compose.governance.yml
 	for script in docker/core/*.sh docker/batch/*.sh; do sh -n "$$script" || exit; done
 	for script in docker/stream/*.sh docker/cdc/*.sh docker/governance/*.sh; do bash -n "$$script" || exit; done
@@ -33,6 +34,15 @@ test: ## Run unit tests; use smoke-core for runtime integration
 	$(BIN)/python -m pytest
 
 check: lint test ## Run lint and unit tests
+
+.PHONY: build-ml-bronze-minio test-ml-bronze
+ML_DAYS ?= 1
+ML_BRONZE_SCOPE ?= all
+test-ml-bronze: build-ml-bronze-minio ## Replay all five channels plus Walmart JDBC on isolated ML data
+	ML_DAYS=$(ML_DAYS) ML_BRONZE_SCOPE=$(ML_BRONZE_SCOPE) sh docker/batch/ml-bronze.sh
+
+build-ml-bronze-minio:
+	docker build -f docker/images/Dockerfile.minio --target server -t omnichannel/ml-bronze-minio:m1a .
 
 .PHONY: check-risk-pins test-risk-ddl
 check-risk-pins: ## Resolve M0 pins on Python 3.11 without installing ML packages

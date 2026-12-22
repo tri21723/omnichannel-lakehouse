@@ -41,10 +41,24 @@ def identity(run_id: str, run_date: str, channel: str, source: str) -> str:
 def select_files(manifest: dict, run_id: str, run_date: str, channel: str) -> list[dict]:
     identity(run_id, run_date, channel, "jsonl")
     config = manifest["config"]
+    contract = manifest["contract"]
+    if contract == "batch-v1":
+        if "return_model" in config or "ml" in config:
+            raise ValueError("Manifest identity mismatch")
+    elif contract == "batch-v2-ml":
+        if (
+            config.get("return_model") != "correlated"
+            or not isinstance(config.get("ml"), dict)
+            or not config["ml"]
+            or config.get("seed") != manifest.get("seed")
+        ):
+            raise ValueError("Manifest identity mismatch")
+    else:
+        raise ValueError("Manifest identity mismatch")
     expected_id = hashlib.sha256(
-        canonical({"contract": "batch-v1", "config": config}).encode()
+        canonical({"contract": contract, "config": config}).encode()
     ).hexdigest()[:20]
-    if manifest["contract"] != "batch-v1" or manifest["run_id"] != run_id or expected_id != run_id:
+    if manifest["run_id"] != run_id or expected_id != run_id:
         raise ValueError("Manifest identity mismatch")
     dates = {
         (date.fromisoformat(config["start_date"]) + timedelta(days=n)).isoformat()
@@ -52,10 +66,14 @@ def select_files(manifest: dict, run_id: str, run_date: str, channel: str) -> li
     }
     if run_date not in dates or channel not in config["channels"]:
         raise ValueError("Channel/date outside manifest")
-    if set(manifest["channels"]) != set(config["channels"]):
+    if set(manifest["channels"]) != set(config["channels"]) or not set(config["channels"]).issubset(
+        CHANNELS
+    ):
         raise ValueError("Channel inventory mismatch")
     seen, selected = set(), []
     for name, summary in manifest["channels"].items():
+        if contract == "batch-v2-ml":
+            validate_ml_truth(summary, dates, config["orders_per_day_per_channel"])
         totals = {day: 0 for day in dates}
         for entry in summary["files"]:
             pattern = rf"{name}/dt=(\d{{4}}-\d{{2}}-\d{{2}})/run_id={run_id}/part-\d{{5}}\.jsonl"
@@ -88,6 +106,25 @@ def select_files(manifest: dict, run_id: str, run_date: str, channel: str) -> li
     if not selected:
         raise ValueError("No source files")
     return sorted(selected, key=lambda e: e["path"])
+
+
+def validate_ml_truth(summary: dict, dates: set[str], count: int) -> None:
+    truth = summary.get("daily_truth")
+    if not isinstance(truth, dict) or set(truth) != dates:
+        raise ValueError("ML date inventory mismatch")
+    for row in truth.values():
+        if (
+            not isinstance(row, dict)
+            or set(row) != {"orders", "order_items", "customers", "products", "returns"}
+            or any(type(n) is not int or not 0 <= n <= count for n in row.values())
+            or row["orders"] != count
+            or row["order_items"] != count
+            or not row["customers"]
+            or not row["products"]
+        ):
+            raise ValueError("ML daily ground truth mismatch")
+    if sum(row["returns"] for row in truth.values()) != summary.get("return_orders"):
+        raise ValueError("ML return count mismatch")
 
 
 def select_stream_files(

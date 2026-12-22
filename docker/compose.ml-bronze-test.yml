@@ -1,0 +1,75 @@
+# Disposable ML contract probe. No host ports, named volumes or shared stack credentials.
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE}
+    profiles: [batch]
+    mem_limit: 512m
+    tmpfs: [/var/lib/postgresql/data]
+    environment:
+      POSTGRES_PASSWORD: ${PROBE_SECRET}
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres, -h, localhost]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+
+  minio:
+    image: omnichannel/ml-bronze-minio:m1a
+    profiles: [batch]
+    mem_limit: 768m
+    command: [server, /data]
+    tmpfs: [/data]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${PROBE_SECRET}
+    healthcheck:
+      test: [CMD, wget, -q, --spider, "http://localhost:9000/minio/health/live"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+
+  generator:
+    image: omnichannel/ml-bronze-generator:batch-v2-ml
+    profiles: [batch]
+    build:
+      context: ..
+      dockerfile: docker/images/Dockerfile.generator
+    mem_limit: 512m
+    entrypoint: [python, "-"]
+    environment:
+      POSTGRES_HOST: ${POSTGRES_HOST}
+      POSTGRES_PORT: ${POSTGRES_PORT}
+      POSTGRES_SOURCES_DB: postgres
+      GENERATOR_DB_PASSWORD: ${PROBE_SECRET}
+      GENERATOR_S3_ACCESS_KEY: ${MINIO_ROOT_USER}
+      GENERATOR_S3_SECRET_KEY: ${PROBE_SECRET}
+      S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_RAW_BUCKET: ${S3_RAW_BUCKET}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION}
+      ML_DAYS: ${ML_DAYS}
+
+  spark-submit:
+    image: omnichannel/ml-bronze-spark:3.5.5-iceberg1.9.2
+    profiles: [batch]
+    build:
+      context: ..
+      dockerfile: docker/images/Dockerfile.spark
+    mem_limit: 2g
+    cpus: 2
+    entrypoint: [python, "-"]
+    environment:
+      BRONZE_JDBC_URL: jdbc:postgresql://${POSTGRES_HOST}:${POSTGRES_PORT}/postgres
+      SPARK_READER_DB_PASSWORD: ${PROBE_SECRET}
+      SPARK_S3_ACCESS_KEY: ${MINIO_ROOT_USER}
+      SPARK_S3_SECRET_KEY: ${PROBE_SECRET}
+      S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_RAW_BUCKET: ${S3_RAW_BUCKET}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION}
+      BRONZE_STAGE_DIR: /runtime/stage
+      BRONZE_STAGE_MAX_BYTES: ${BRONZE_STAGE_MAX_BYTES}
+      SPARK_SHUFFLE_PARTITIONS: ${SPARK_SHUFFLE_PARTITIONS}
+      ML_BRONZE_SCOPE: ${ML_BRONZE_SCOPE}
+
+networks:
+  default:
+    internal: true

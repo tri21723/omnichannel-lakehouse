@@ -7,7 +7,7 @@ import tempfile
 from datetime import timedelta
 from pathlib import Path
 
-from generators.common.config import CONTRACT_VERSION, GeneratorConfig, canonical_json
+from generators.common.config import GeneratorConfig, canonical_json
 from generators.common.orders import daily_orders, source_order, stable_seed
 
 
@@ -40,10 +40,55 @@ def manifest_files(root: Path, manifest: dict) -> list[tuple[Path, dict]]:
     return files
 
 
+def verify_ml_inventory(root: Path, config: GeneratorConfig, name: str, summary: dict) -> None:
+    """Validate v2 ground truth independently of generation, one UTC partition at a time."""
+    entries = iter(summary["files"])
+    truth = {}
+    count = config.orders_per_day_per_channel
+    rows = count + round(count * config.dup_rate)
+    run_id = config.run_id
+    for day in range(config.days):
+        date = (config.start_date + timedelta(days=day)).isoformat()
+        orders: dict[str, dict] = {}
+        for part, offset in enumerate(range(0, rows, config.rows_per_file)):
+            entry = next(entries, {})
+            key = f"{name}/dt={date}/run_id={run_id}/part-{part:05d}.jsonl"
+            if entry.get("path") != key or entry["rows"] != min(
+                config.rows_per_file, rows - offset
+            ):
+                raise ValueError("ML partition inventory mismatch")
+            with (root / key).open() as stream:
+                for line in stream:
+                    order = json.loads(line)
+                    if orders.setdefault(order["order_id"], order) != order:
+                        raise ValueError("Conflicting ML duplicate")
+        if len(orders) != count:
+            raise ValueError("ML order count mismatch")
+        truth[date] = {
+            "orders": count,
+            "order_items": sum(len(o["items"]) for o in orders.values()),
+            "customers": len({o["customer"]["customer_id"] for o in orders.values()}),
+            "products": len({i["product_id"] for o in orders.values() for i in o["items"]}),
+            "returns": sum(len(o["returns"]) for o in orders.values()),
+        }
+    if (
+        next(entries, None) is not None
+        or summary.get("daily_truth") != truth
+        or summary["return_orders"] != sum(day["returns"] for day in truth.values())
+    ):
+        raise ValueError("ML ground truth mismatch")
+
+
 def verify_local(root: Path) -> dict:
     manifest = json.loads((root / "stream_manifest.json").read_text())
     config = GeneratorConfig.model_validate(manifest["config"])
-    if manifest["contract"] != CONTRACT_VERSION or config.run_id != manifest["run_id"]:
+    payload = config.contract_payload()
+    if (
+        manifest["contract"] != payload["contract"]
+        or canonical_json(manifest["config"]) != canonical_json(payload["config"])
+        or config.run_id != manifest["run_id"]
+        or manifest["seed"] != config.seed
+    ):
         raise ValueError("Manifest contract or run identity mismatch")
     listed = manifest_files(root, manifest)
     if {p.resolve() for p, _ in listed} != {p.resolve() for p in root.rglob("*.jsonl")}:
@@ -54,7 +99,9 @@ def verify_local(root: Path) -> dict:
             raise ValueError(f"File reconciliation failed: {entry['path']}")
     if set(manifest["channels"]) != set(config.channels):
         raise ValueError("Manifest channel inventory mismatch")
-    for channel in manifest["channels"].values():
+    for name, channel in manifest["channels"].items():
+        if config.ml:
+            verify_ml_inventory(root, config, name, channel)
         if sum(f["rows"] for f in channel["files"]) != channel["rows"]:
             raise ValueError("Manifest channel row count mismatch")
         expected_unique = config.days * config.orders_per_day_per_channel
@@ -72,16 +119,16 @@ def generate(config: GeneratorConfig, output: Path) -> Path:
     output.mkdir(parents=True, exist_ok=True)
     final = output / config.run_id
     if final.exists():
-        verify_local(final)
+        if verify_local(final)["run_id"] != config.run_id:
+            raise ValueError("Existing dataset identity mismatch")
         return final
     with tempfile.TemporaryDirectory(prefix=".generating-", dir=output) as temp:
         root = Path(temp) / "dataset"
         root.mkdir()
         manifest = {
-            "contract": CONTRACT_VERSION,
+            **config.contract_payload(),
             "run_id": config.run_id,
             "seed": config.seed,
-            "config": config.model_dump(mode="json"),
             # Logical time guarantees byte-identical artifacts on replay.
             "generated_at": f"{config.start_date.isoformat()}T00:00:00+00:00",
             "channels": {},
@@ -98,6 +145,9 @@ def generate(config: GeneratorConfig, output: Path) -> Path:
                 "max_ts": None,
             }
             for day in range(config.days):
+                customers: set[str] = set()
+                products: set[str] = set()
+                returns = 0
                 count = config.orders_per_day_per_channel
                 dup_rng = random.Random(stable_seed(config.seed, channel, day, "dup"))
                 duplicates = set(dup_rng.sample(range(count), round(count * config.dup_rate)))
@@ -117,6 +167,10 @@ def generate(config: GeneratorConfig, output: Path) -> Path:
                             order["items"][0]["seller_id"] == f"{channel}-s00"
                         )
                         summary["return_orders"] += bool(order["returns"])
+                        if config.ml:
+                            customers.add(order["customer_id"])
+                            products.add(order["items"][0]["product_id"])
+                            returns += len(order["returns"])
                         payload = canonical_json(source_order(order, channel, day, config)) + "\n"
                         for _ in range(1 + (index in duplicates)):
                             if written % config.rows_per_file == 0:
@@ -128,6 +182,15 @@ def generate(config: GeneratorConfig, output: Path) -> Path:
                             written += 1
                     summary["rows"] += written
                     summary["dup_rows"] += len(duplicates)
+                    if config.ml:
+                        date = (config.start_date + timedelta(days=day)).isoformat()
+                        summary.setdefault("daily_truth", {})[date] = {
+                            "orders": count,
+                            "order_items": count,
+                            "customers": len(customers),
+                            "products": len(products),
+                            "returns": returns,
+                        }
                 finally:
                     if stream is not None:
                         stream.close()

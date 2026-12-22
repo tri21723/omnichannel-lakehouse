@@ -2,6 +2,12 @@
 
 Status: implemented; local validation and limits are recorded in bronze-validation.md.
 
+Batch manifests accept `batch-v1` without ML fields or `batch-v2-ml` with correlated
+mode and a populated ML configuration. Recompute the ID using the declared contract.
+For v2, validate daily ground truth coverage and totals before selecting files.
+Raw schemas, partition keys and the Bronze completion contract remain unchanged.
+See [M1A](generator-validation.md#m1a) for the isolated replay checks.
+
 CLI: dp1_bronze --run-id ID --run-date YYYY-MM-DD --channel CHANNEL --mode full|incremental.
 run-id is mandatory; it selects s3://raw/manifests/ID/stream_manifest.json. Run date
 selects a date within that manifest. Reject channel/date mismatch, missing objects,

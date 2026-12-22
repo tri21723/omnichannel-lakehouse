@@ -90,7 +90,7 @@ Tắt Spark sau khi publish. Chạy governance riêng theo [ADR-0018](adr/0018-g
 - Cập nhật cả ghi/đọc manifest trong [dataset.py](../generators/batch/dataset.py), load Walmart và [select_files()](../spark/lib/bronze_input.py). Generator và Bronze cùng kiểm tra danh sách phiên bản cho phép, cặp mode/contract, ID tính lại, checksum và inventory. Dùng test vector chung, từ chối contract lạ hoặc manifest bị sửa.
 - So sánh byte JSONL và manifest của ba fixture cũ với baseline trước thay đổi. Sinh vào hai nơi trống để test replay thực sự. Giữ ground truth riêng cho dataset ML, loại biến ẩn khỏi mọi đầu vào model.
 
-### 4.2. Fixture dự kiến tại `generators/fixtures/ml.yaml`
+### 4.2. Fixture tại `generators/fixtures/ml.yaml`
 
 ```yaml
 seed: 42
@@ -259,7 +259,7 @@ Mỗi bước có test, tài liệu, `make lint`, `make test` và commit Convent
 
 ### M1A · Generator và Bronze
 
-- [ ] Hoàn thành §4.1–4.2, test ba dataset cũ, checksum, seed và manifest lỗi. Chạy fixture mới qua JSONL và Walmart JDBC đến Bronze hai lần, đối soát row count và ground truth.
+- [x] Hoàn thành §4.1–4.2 với [fixture ML](../generators/fixtures/ml.yaml) `a357ac39beb97a574d58`. Ba dataset cũ giữ nguyên ID và checksum. [Kiểm chứng M1A](generator-validation.md#m1a) ghi nhận 720/720 lần chạy lại giữ nguyên snapshot và ledger, 42.302 dòng Bronze khớp manifest trong môi trường cô lập.
 
 ### M1B · Dữ liệu huấn luyện
 
