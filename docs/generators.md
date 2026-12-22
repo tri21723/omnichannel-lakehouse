@@ -58,7 +58,12 @@ The generator recomputes these counts from JSONL. Walmart COPY checks all rows a
 same export. Customers and products may repeat across days, so do not sum their daily
 counts to estimate the full pool. See [M1A evidence](generator-validation.md#m1a).
 
-Run in an isolated Compose project with ephemeral credentials, no host ports and no
+For the persistent four-run stack use [M1B](benchmarks/return-risk-dp3.md).
+`make ml-fixture-sources` uses `sources --insert-only`. PostgreSQL leaves existing keys
+untouched, compares every staged column, and rolls back on a conflict with different
+values. The normal generator CLI retains its upsert behavior.
+
+The following M1A checks run in an isolated Compose project with ephemeral credentials, no host ports and no
 shared stack data. The probe builds pinned images and needs Docker plus Python 3.11+.
 
 ```sh

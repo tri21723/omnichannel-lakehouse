@@ -80,7 +80,7 @@ def entity_rows(root: Path, manifest: dict, table: str) -> Iterator[tuple]:
                     yield tuple(entity.get(column) for column in columns)
 
 
-def load(root: Path, connection, *, verify_only: bool = False) -> dict:
+def load(root: Path, connection, *, verify_only: bool = False, insert_only: bool = False) -> dict:
     manifest = verify_local(root)
     if "walmart" not in manifest["channels"]:
         raise ValueError("Walmart must be selected for the relational load")
@@ -105,7 +105,15 @@ def load(root: Path, connection, *, verify_only: bool = False) -> dict:
             selected = sql.SQL("SELECT DISTINCT ON ({}) {} FROM {} ORDER BY {}")
             selected = selected.format(pk, cols, stage, pk)
             changed = 0
-            if not verify_only:
+            if insert_only and not verify_only:
+                # Reconcile all existing keys below. A mismatch rolls back new inserts too.
+                cur.execute(
+                    sql.SQL("INSERT INTO {} ({}) {} ON CONFLICT ({}) DO NOTHING").format(
+                        target, cols, selected, pk
+                    )
+                )
+                changed = cur.rowcount
+            elif not verify_only:
                 assignments = sql.SQL(", ").join(
                     sql.SQL("{} = EXCLUDED.{}").format(sql.Identifier(c), sql.Identifier(c))
                     for c in columns

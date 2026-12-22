@@ -146,6 +146,18 @@ make integration-silver                # Silver
 make smoke-gold smoke-features smoke-labels smoke-warehouse   # Gold → feature/label → warehouse
 ```
 
+Để chuẩn bị dữ liệu cho bài toán hoàn hàng, dùng stack batch ở trên và image generator
+đã build từ cùng phiên bản repo. Lần đầu trên volume trống sẽ dựng cả ba fixture cũ.
+
+```sh
+make benchmark-ml-fixture   # tùy chọn, đo DP3 trên 7, 30, 60 và 120 ngày
+make prepare-ml-fixture     # 24.000 đơn ML, feature D−1, ba mốc nhãn, DP4
+make prepare-ml-fixture     # kiểm tra replay và các snapshot đã ghim
+```
+
+Xem [benchmark M1B](docs/benchmarks/return-risk-dp3.md) và
+[cách chạy lại khi gián đoạn](docs/runbook.md#ml-fixture).
+
 `make down` dừng mọi dịch vụ và **giữ volume**. Credential nằm trong `.env`; các lệnh smoke/verify
 chạy tuần tự (không chạy song song nhiều Spark driver).
 

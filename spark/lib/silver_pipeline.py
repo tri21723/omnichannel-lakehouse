@@ -8,7 +8,7 @@ from spark.lib.silver_expand import expand
 from spark.lib.silver_normalize import POLICY, normalize
 
 
-def candidates(spark, frames, state, input_id, key, version):
+def candidates(spark, frames, state, input_id, key, version, *, grouped=None):
     from pyspark.sql import functions as F
     from pyspark.sql.types import ArrayType, StringType, StructField, StructType
 
@@ -19,7 +19,9 @@ def candidates(spark, frames, state, input_id, key, version):
         "_source_ordinal string, _parent_order_id string"
     )
     expanded = None
-    if selection["source"] == "jsonl":
+    if grouped is not None:
+        expanded = grouped
+    elif selection["source"] == "jsonl":
         source = next(iter(frames.values()))
         expanded = spark.createDataFrame(
             source.select("_raw").rdd.flatMap(lambda row: expand(row[0], channel)), root_schema
@@ -29,11 +31,15 @@ def candidates(spark, frames, state, input_id, key, version):
     result = {}
     for entity, ddl in FIELDS.items():
         table = (
-            f"lh.bronze.walmart_{entity}_raw"
-            if selection["source"] == "jdbc"
-            else next(iter(frames))
+            None
+            if grouped is not None
+            else (
+                f"lh.bronze.walmart_{entity}_raw"
+                if selection["source"] == "jdbc"
+                else next(iter(frames))
+            )
         )
-        snapshot = state["tables"][table]["snapshot"]
+        snapshot = None if grouped is not None else state["tables"][table]["snapshot"]
         if expanded is None:
             source = (
                 frames[table]
@@ -53,22 +59,30 @@ def candidates(spark, frames, state, input_id, key, version):
             + list(audit_schema)
         )
 
-        def convert(row, entity=entity, table=table, snapshot=snapshot):
+        def convert(row, entity=entity, table=table, snapshot=snapshot, channel=channel):
+            if table is None:
+                channel = row["_channel"]
+                table = row["_table"]
+                snapshot = row["_snapshot"]
             record, errors = normalize(row["_raw"], entity, channel, key, version)
             return dict(
                 record=record or None,
                 _error_reason=errors,
                 _source_channel=channel,
-                _dataset_run_id=selection["run_id"],
-                _input_id=input_id,
+                _dataset_run_id=row["_dataset_run_id"] if input_id is None else selection["run_id"],
+                _input_id=row["_pin"] if input_id is None else input_id,
                 _source_table=table,
                 _source_snapshot=snapshot,
-                _source_batch_id=state["batch_id"],
+                _source_batch_id=row["_batch_id"] if input_id is None else state["batch_id"],
                 _source_record_hash=row["_source_record_hash"]
                 or hashlib.sha256(b"<null>").hexdigest(),
                 _source_ordinal=row["_source_ordinal"],
                 _parent_order_id=row["_parent_order_id"],
-                _run_date=date.fromisoformat(selection["run_date"]),
+                _run_date=(
+                    row["_run_date"]
+                    if input_id is None
+                    else date.fromisoformat(selection["run_date"])
+                ),
                 _record_hash=None,
                 _policy_version=POLICY,
             )
@@ -77,6 +91,16 @@ def candidates(spark, frames, state, input_id, key, version):
         valid = parsed.filter(F.size("_error_reason") == 0).select("record.*", *audit_names)
         rejected = parsed.filter(F.size("_error_reason") > 0).select(*audit_names, "_error_reason")
         result[entity] = dict(valid=valid, rejected=rejected, input_rows=parsed.count())
+
+    return reconcile(result, audit_names)
+
+
+def reconcile(result, audit_names):
+    """Enforce all relationships within the same immutable Bronze slice."""
+    from pyspark.sql import functions as F
+
+    def slice_winners(df, entity):
+        return winners(df, entity, per_batch=True)
 
     def reject(entity, condition, code):
         current = result[entity]["valid"]
@@ -98,39 +122,49 @@ def candidates(spark, frames, state, input_id, key, version):
         result[entity]["valid"] = result[entity]["valid"].drop("_has_parent")
 
     membership(
-        "orders", "customers", ["channel", "customer_id"], "customer_id:missing_valid_parent"
+        "orders",
+        "customers",
+        ["_source_batch_id", "channel", "customer_id"],
+        "customer_id:missing_valid_parent",
     )
     membership(
-        "order_items", "products", ["channel", "product_id"], "product_id:missing_valid_parent"
+        "order_items",
+        "products",
+        ["_source_batch_id", "channel", "product_id"],
+        "product_id:missing_valid_parent",
     )
     # Match seller to the product, rather than accepting a valid product with a different seller.
     product_sellers = (
-        winners(rehash(result["products"]["valid"], "products"), "products")
-        .select("channel", "product_id", "seller_id")
+        slice_winners(rehash(result["products"]["valid"], "products"), "products")
+        .select("_source_batch_id", "channel", "product_id", "seller_id")
         .distinct()
     )
     product_sellers = product_sellers.withColumn("_seller_ok", F.lit(True))
     result["order_items"]["valid"] = result["order_items"]["valid"].join(
-        product_sellers, ["channel", "product_id", "seller_id"], "left"
+        product_sellers, ["_source_batch_id", "channel", "product_id", "seller_id"], "left"
     )
     reject("order_items", F.col("_seller_ok").isNull(), "seller_id:product_mismatch")
     result["order_items"]["valid"] = result["order_items"]["valid"].drop("_seller_ok")
 
-    order_versions = winners(rehash(result["orders"]["valid"], "orders"), "orders").select(
-        "channel", "order_id", F.col("updated_ts").alias("_parent_version")
+    order_versions = slice_winners(rehash(result["orders"]["valid"], "orders"), "orders").select(
+        "_source_batch_id", "channel", "order_id", F.col("updated_ts").alias("_parent_version")
     )
     for entity in ("order_items", "returns"):
         result[entity]["valid"] = (
             result[entity]["valid"]
-            .join(order_versions, ["channel", "order_id"], "left")
+            .join(order_versions, ["_source_batch_id", "channel", "order_id"], "left")
             .withColumn("updated_ts", F.col("_parent_version"))
             .drop("_parent_version")
         )
-    unique_items = winners(rehash(result["order_items"]["valid"], "order_items"), "order_items")
-    totals = unique_items.groupBy("channel", "order_id").agg(
+    unique_items = slice_winners(
+        rehash(result["order_items"]["valid"], "order_items"), "order_items"
+    )
+    totals = unique_items.groupBy("_source_batch_id", "channel", "order_id").agg(
         F.sum(F.col("qty") * F.col("unit_price") - F.col("discount")).alias("_line_total")
     )
-    orders = result["orders"]["valid"].join(totals, ["channel", "order_id"], "left")
+    orders = result["orders"]["valid"].join(
+        totals, ["_source_batch_id", "channel", "order_id"], "left"
+    )
     result["orders"]["valid"] = orders
     reject(
         "orders",
@@ -141,55 +175,75 @@ def candidates(spark, frames, state, input_id, key, version):
     # Any rejected child whose parent is identifiable invalidates the complete order.
     bad_items = (
         result["order_items"]["rejected"]
-        .select(F.lit(channel).alias("channel"), F.col("_parent_order_id").alias("order_id"))
+        .select(
+            F.col("_source_channel").alias("channel"),
+            "_source_batch_id",
+            F.col("_parent_order_id").alias("order_id"),
+        )
         .distinct()
     )
     result["orders"]["valid"] = result["orders"]["valid"].join(
-        bad_items.withColumn("_bad_item", F.lit(True)), ["channel", "order_id"], "left"
+        bad_items.withColumn("_bad_item", F.lit(True)),
+        ["_source_batch_id", "channel", "order_id"],
+        "left",
     )
     reject("orders", F.col("_bad_item").isNotNull(), "items:invalid_child")
     result["orders"]["valid"] = result["orders"]["valid"].drop("_bad_item")
-    membership("order_items", "orders", ["channel", "order_id"], "order_id:missing_valid_parent")
-    membership("returns", "orders", ["channel", "order_id"], "order_id:missing_valid_parent")
     membership(
-        "returns", "order_items", ["channel", "order_id", "line_no"], "line_no:missing_valid_parent"
+        "order_items",
+        "orders",
+        ["_source_batch_id", "channel", "order_id"],
+        "order_id:missing_valid_parent",
+    )
+    membership(
+        "returns",
+        "orders",
+        ["_source_batch_id", "channel", "order_id"],
+        "order_id:missing_valid_parent",
+    )
+    membership(
+        "returns",
+        "order_items",
+        ["_source_batch_id", "channel", "order_id", "line_no"],
+        "line_no:missing_valid_parent",
     )
 
-    order_times = winners(rehash(result["orders"]["valid"], "orders"), "orders").select(
-        "channel", "order_id", F.col("order_ts").alias("_order_time")
+    order_times = slice_winners(rehash(result["orders"]["valid"], "orders"), "orders").select(
+        "_source_batch_id", "channel", "order_id", F.col("order_ts").alias("_order_time")
     )
     result["returns"]["valid"] = result["returns"]["valid"].join(
-        order_times, ["channel", "order_id"], "left"
+        order_times, ["_source_batch_id", "channel", "order_id"], "left"
     )
     reject("returns", F.col("return_ts") < F.col("_order_time"), "return_ts:before_order")
     result["returns"]["valid"] = result["returns"]["valid"].drop("_order_time")
-    item_paid = winners(
+    item_paid = slice_winners(
         rehash(result["order_items"]["valid"], "order_items"), "order_items"
     ).select(
+        "_source_batch_id",
         "channel",
         "order_id",
         "line_no",
         (F.col("qty") * F.col("unit_price") - F.col("discount")).alias("_paid"),
     )
-    unique_returns = winners(rehash(result["returns"]["valid"], "returns"), "returns")
-    refunds = unique_returns.groupBy("channel", "order_id", "line_no").agg(
+    unique_returns = slice_winners(rehash(result["returns"]["valid"], "returns"), "returns")
+    refunds = unique_returns.groupBy("_source_batch_id", "channel", "order_id", "line_no").agg(
         F.sum("refund_amount").alias("_refund")
     )
     result["returns"]["valid"] = result["returns"]["valid"].join(
-        item_paid.join(refunds, ["channel", "order_id", "line_no"]),
-        ["channel", "order_id", "line_no"],
+        item_paid.join(refunds, ["_source_batch_id", "channel", "order_id", "line_no"]),
+        ["_source_batch_id", "channel", "order_id", "line_no"],
         "left",
     )
     reject("returns", F.col("_refund") > F.col("_paid"), "refund_amount:exceeds_paid_line")
     result["returns"]["valid"] = result["returns"]["valid"].drop("_paid", "_refund")
     first = (
         result["orders"]["valid"]
-        .groupBy("channel", "customer_id")
+        .groupBy("_source_batch_id", "channel", "customer_id")
         .agg(F.min("order_ts").alias("_first"))
     )
     result["customers"]["valid"] = (
         result["customers"]["valid"]
-        .join(first, ["channel", "customer_id"], "left")
+        .join(first, ["_source_batch_id", "channel", "customer_id"], "left")
         .withColumn("first_order_ts", F.col("_first"))
         .drop("_first")
     )

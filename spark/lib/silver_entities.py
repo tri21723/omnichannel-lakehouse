@@ -62,10 +62,11 @@ def rehash(df, entity):
     )
 
 
-def winners(df, entity):
+def winners(df, entity, *, per_batch=False):
     from pyspark.sql import Window
     from pyspark.sql import functions as F
 
+    keys = KEYS[entity] + (["_source_batch_id"] if per_batch else [])
     order = [
         F.col("updated_ts").desc_nulls_last(),
         F.col("_record_hash").desc(),
@@ -74,9 +75,7 @@ def winners(df, entity):
         F.col("_input_id").asc(),
     ]
     return (
-        df.withColumn(
-            "_rank", F.row_number().over(Window.partitionBy(*KEYS[entity]).orderBy(*order))
-        )
+        df.withColumn("_rank", F.row_number().over(Window.partitionBy(*keys).orderBy(*order)))
         .filter("_rank=1")
         .drop("_rank")
     )

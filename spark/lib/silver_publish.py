@@ -10,19 +10,24 @@ from spark.lib.silver_entities import FIELDS, KEYS, winners
 from spark.lib.silver_normalize import POLICY
 
 
-def summary(df):
+def record_digest(df):
     from pyspark.sql import functions as F
 
     columns = sorted(df.columns)
-    digest = F.sha2(
+    return F.sha2(
         F.to_json(
             F.struct(*columns),
             {"ignoreNullFields": "false", "timestampFormat": "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX"},
         ),
         256,
     )
+
+
+def summary(df):
+    from pyspark.sql import functions as F
+
     result = (
-        df.select(digest.alias("h"))
+        df.select(record_digest(df).alias("h"))
         .agg(
             F.count("*").alias("rows"),
             F.sum(F.conv(F.substring("h", 1, 15), 16, 10).cast("decimal(38,0)")).alias("h1"),
@@ -151,7 +156,17 @@ def check_source_order(spark, previous, state, root):
 
 
 def publish(
-    spark, result, pin_id, state, key_version, root, correction=False, fail_after=None, key_id=None
+    spark,
+    result,
+    pin_id,
+    state,
+    key_version,
+    root,
+    correction=False,
+    fail_after=None,
+    key_id=None,
+    *,
+    pins=None,
 ):
     from pyspark.sql import functions as F
 
@@ -171,13 +186,43 @@ def publish(
             raise ValueError("Policy version change requires a complete backfill")
         if old.get("key_id", key_id) != key_id:
             raise ValueError("PII key changed without a complete backfill")
-        previous = old["slices"].get(batch)
-        rev = revision(previous, pin_id, key_version, correction)
-        if previous and previous["input_id"] != pin_id and not correction:
-            check_source_order(spark, previous, state, root)
-        if previous and rev == previous["revision"]:
+        inputs = pins or {batch: (pin_id, state)}
+        revisions = {}
+        for bid, (pid, source) in inputs.items():
+            previous = old["slices"].get(bid)
+            rev = revision(previous, pid, key_version, correction)
+            if previous and previous["input_id"] != pid and not correction:
+                check_source_order(spark, previous, source, root)
+            if not previous or rev != previous["revision"]:
+                revisions[bid] = dict(
+                    selection=source["selection"],
+                    input_id=pid,
+                    key_version=key_version,
+                    input_tables=source["tables"],
+                    policy=POLICY,
+                    revision=rev,
+                    superseded=(
+                        previous.get("superseded", []) + [previous["input_id"]] if previous else []
+                    ),
+                )
+        if not revisions:
             verify(spark, old)
             return old, True
+        if pins:
+            identities = spark.createDataFrame(
+                [
+                    (
+                        bid,
+                        pid,
+                        st["selection"]["run_id"],
+                        st["selection"]["channel"],
+                        st["selection"]["run_date"],
+                    )
+                    for bid, (pid, st) in inputs.items()
+                ],
+                "_source_batch_id string, _input_id string, _dataset_run_id string, "
+                "_source_channel string, _run_date string",
+            ).withColumn("_run_date", F.col("_run_date").cast("date"))
         if any(s["key_version"] != key_version for s in old["slices"].values()):
             raise ValueError("Cannot mix PII key versions in one publication")
         pending = dict(status="running", input_id=pin_id, batch_id=batch, tables={})
@@ -193,11 +238,15 @@ def publish(
                 target = f"lh.silver.{entity}"
                 valid = value["valid"]
                 rejected = value["rejected"]
-                scope = (
-                    (F.col("_dataset_run_id") == select["run_id"])
-                    & (F.col("channel") == select["channel"])
-                    & (F.col("_run_date") == F.lit(select["run_date"]).cast("date"))
-                )
+                scope = F.col("_source_batch_id").isin(list(inputs))
+                if pins:
+                    for frame in (valid, rejected):
+                        if (
+                            frame.join(F.broadcast(identities), identities.columns, "left_anti")
+                            .limit(1)
+                            .count()
+                        ):
+                            raise ValueError("Unexpected fixture identity")
                 invalid = None
                 for name in KEYS[entity] + [
                     "_dataset_run_id",
@@ -211,26 +260,22 @@ def publish(
                     invalid = condition if invalid is None else invalid | condition
                 invalid = (
                     invalid
-                    | (F.col("_source_batch_id") != batch)
-                    | (F.col("_input_id") != pin_id)
                     | F.col("_source_snapshot").isNull()
-                    | F.col("_source_channel").isNull()
-                    | (F.col("_source_channel") != select["channel"])
-                    | F.col("_policy_version").isNull()
-                    | (F.col("_policy_version") != POLICY)
+                    | ~F.col("_source_channel").eqNullSafe(F.col("channel"))
+                    | ~F.col("_policy_version").eqNullSafe(F.lit(POLICY))
                 )
-                if valid.filter(invalid | ~F.coalesce(scope, F.lit(False))).limit(1).count():
+                qinvalid = F.col("_source_snapshot").isNull() | ~scope
+                if not pins:
+                    mismatch = (
+                        (F.col("_dataset_run_id") != select["run_id"])
+                        | (F.col("_input_id") != pin_id)
+                        | (F.col("_source_channel") != select["channel"])
+                        | (F.col("_run_date") != F.lit(select["run_date"]).cast("date"))
+                    )
+                    invalid = invalid | mismatch
+                    qinvalid = qinvalid | mismatch
+                if valid.filter(F.coalesce(invalid | ~scope, F.lit(True))).limit(1).count():
                     raise ValueError("Invalid or out-of-scope Silver row identity")
-                qinvalid = (
-                    F.col("_dataset_run_id").isNull()
-                    | F.col("_run_date").isNull()
-                    | (F.col("_dataset_run_id") != select["run_id"])
-                    | (F.col("_source_batch_id") != batch)
-                    | (F.col("_input_id") != pin_id)
-                    | (F.col("_source_channel") != select["channel"])
-                    | F.col("_source_snapshot").isNull()
-                    | (F.col("_run_date") != F.lit(select["run_date"]).cast("date"))
-                )
                 if rejected.filter(F.coalesce(qinvalid, F.lit(True))).limit(1).count():
                     raise ValueError("Invalid quarantine identity")
                 # Rebuild exclusively from the last committed snapshots, even after partial failure.
@@ -266,35 +311,33 @@ def publish(
                 reduced = reduced.select(*valid.columns).localCheckpoint(eager=True)
                 current["tables"][target] = replace(spark, target, reduced)
                 # Quarantine stores only references/reasons; one row per rejected occurrence.
-                qscope = (F.col("_dataset_run_id") == select["run_id"]) & (
-                    F.col("_source_batch_id") == batch
-                )
+                qscope = scope
                 qbase = frame_at(spark, quarantine, old["tables"].get(quarantine), rejected.schema)
                 qnew = qbase.filter(~qscope).unionByName(rejected).localCheckpoint(eager=True)
                 current["tables"][quarantine] = replace(spark, quarantine, qnew)
-                counts = value["counts"]
-                winner_count = winners(valid, entity).count()
-                current.setdefault("accounting", {}).setdefault(batch, {})[entity] = {
-                    **counts,
-                    "winners": winner_count,
-                    "duplicate_losers": counts["valid"] - winner_count,
+                counts = (
+                    valid.groupBy("_source_batch_id")
+                    .agg(
+                        F.count("*").alias("valid"), F.countDistinct(*KEYS[entity]).alias("winners")
+                    )
+                    .collect()
+                )
+                accepted = {r[0]: (r[1], r[2]) for r in counts}
+                rejects = {
+                    r[0]: r[1] for r in rejected.groupBy("_source_batch_id").count().collect()
                 }
+                for bid in inputs:
+                    n, w = accepted.get(bid, (0, 0))
+                    bad = rejects.get(bid, 0)
+                    current.setdefault("accounting", {}).setdefault(bid, {})[entity] = dict(
+                        input=n + bad, valid=n, rejected=bad, winners=w, duplicate_losers=n - w
+                    )
                 if fail_after == "quarantine":
                     raise RuntimeError("Injected quarantine failure")
                 combined.unpersist()
                 reduced.unpersist()
                 qnew.unpersist()
-            current["slices"][batch] = dict(
-                selection=select,
-                input_id=pin_id,
-                key_version=key_version,
-                input_tables=state["tables"],
-                policy=POLICY,
-                revision=rev,
-                superseded=(
-                    previous.get("superseded", []) + [previous["input_id"]] if previous else []
-                ),
-            )
+            current["slices"].update(revisions)
             current["status"] = "completed"
             verify(spark, current)
             current["duration_seconds"] = round(time.monotonic() - started, 3)

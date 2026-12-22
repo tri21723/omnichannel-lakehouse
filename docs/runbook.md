@@ -652,3 +652,34 @@ Config is in `docker/query/trino/etc` (read-only mount); after editing rules or 
 - `Scaffold checks` job `dags` fails with `No module named 'lineage'`: that job runs `airflow/tests` on
   the runner, not in the image, so `/app/datahub` does not exist; tests must resolve `datahub/` from
   the repository first (fixed in `airflow/tests/test_dags.py`).
+
+<a id="ml-fixture"></a>
+## Return-risk fixture (M1B)
+
+Use the local core and batch profiles. On a new installation run
+`make env-silver build-core build-generator build-batch up-batch`. Rebuild both
+generator and batch images after code changes. Start no other Spark job during a run.
+
+1. Optionally run `make benchmark-ml-fixture`. This initializes all inputs and ML Gold.
+   Each measurement has its own driver container. Reports live under
+   `/runtime/ml/benchmarks` in the shared runtime volume.
+2. Run `make prepare-ml-fixture`. On an empty stack it also builds the three older
+   runs. Expect multiple sequential Spark jobs. Watch for `fixture_submit`,
+   `fixture_archives_verified` and finally `fixture_verified`.
+3. Repeat the same command. It reconciles the source datasets and rechecks the
+   published snapshots, DP3 calendar and PostgreSQL. The publication IDs must match
+   `/runtime/ml/verified.json`.
+
+If interrupted, rerun the same target with the original volumes and PII key.
+The job resumes at committed stages. A missing baseline after ML publication,
+an unavailable pinned snapshot, a different source row, or a changed publication
+requires investigation. Compare the failing layer with the archive IDs recorded in
+`/runtime/ml/baseline.json` and the corresponding ledger. Preserve the runtime
+volume together with MinIO and PostgreSQL. Do not regenerate the baseline from
+mixed data or expire snapshots used by the fixture.
+
+Under heavy Spark load the old driver-lock test could start the waiter before the
+holder acquired the lock. The test now waits for a signal from the locked child.
+For a real busy driver, let the active job finish before retrying. During large
+DP4 exports, a quiet Spark log can mean JDBC batches are still executing. The
+writer resolves JDBC NULL types only for null values to limit Py4J calls.

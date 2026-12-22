@@ -65,11 +65,12 @@ def load_command(
     seed: int | None = None,
     start_date: str | None = None,
     days: int | None = None,
+    insert_only: bool = False,
 ) -> None:
     """Load unique Walmart entities from the generated JSONL into PostgreSQL."""
     root = dataset(config, output, seed, start_date, days)
     with connect() as connection:
-        result = load(root, connection)
+        result = load(root, connection, insert_only=insert_only)
     event("walmart_loaded", run_id=root.name, tables=result)
 
 
@@ -80,10 +81,11 @@ def sources(
     seed: int | None = None,
     start_date: str | None = None,
     days: int | None = None,
+    insert_only: bool = False,
 ) -> None:
     """Publish batch and load Walmart using the same dataset."""
     batch(config, output, seed, start_date, days, True)
-    load_command(config, output, seed, start_date, days)
+    load_command(config, output, seed, start_date, days, insert_only)
 
 
 @app.command()

@@ -43,17 +43,30 @@ def validate_feature_aggregates(frame: Any, name: str) -> None:
         raise ValueError(f"Feature numeric overflow or invalid aggregate in {name}")
 
 
-def compute_customer_daily_features(
-    spark: Any,
-    frames: dict[str, Any],
-    run_id: str,
-    pub_id: str,
-    as_of_date: str | date,
-) -> Any:
-    """Compute point-in-time feat_customer_daily for a single as_of_date."""
-    from pyspark.sql import functions as F
-    from pyspark.sql.types import DateType, IntegerType, TimestampType
+def _with_calendar(frame, calendar):
+    return frame if calendar is None else frame.crossJoin(calendar)
 
+
+def _cutoffs(spark, as_of_date):
+    """Scalar mode remains the reference. Batch mode carries the date through every join."""
+    from pyspark.sql import functions as F
+
+    if isinstance(as_of_date, list):
+        dates = [_to_date(day) for day in as_of_date]
+        if not dates or len(set(dates)) != len(dates):
+            raise ValueError("Feature dates must be nonempty and unique")
+        calendar = F.broadcast(spark.createDataFrame([(day,) for day in dates], "_eval_day date"))
+        day = F.col("_eval_day")
+        end = F.date_add(day, 1)
+        return (
+            calendar,
+            ["_eval_day"],
+            day,
+            end.cast("timestamp"),
+            F.date_sub(end, 7).cast("timestamp"),
+            F.date_sub(end, 30).cast("timestamp"),
+            F.date_format(day, "yyyyMMdd"),
+        )
     eval_date = _to_date(as_of_date)
     next_date = eval_date + timedelta(days=1)
     as_of_ts = datetime.combine(next_date, time(0, 0, 0))
@@ -61,15 +74,31 @@ def compute_customer_daily_features(
     ts_30d = datetime.combine(next_date - timedelta(days=30), time(0, 0, 0))
     date_key = int(eval_date.strftime("%Y%m%d"))
 
+    return None, [], eval_date, as_of_ts, ts_7d, ts_30d, date_key
+
+
+def compute_customer_daily_features(
+    spark: Any,
+    frames: dict[str, Any],
+    run_id: str,
+    pub_id: str,
+    as_of_date: str | date | list[str | date],
+) -> Any:
+    """Compute point-in-time feat_customer_daily for one or more dates."""
+    from pyspark.sql import functions as F
+    from pyspark.sql.types import DateType, IntegerType, TimestampType
+
+    calendar, group, eval_date, as_of_ts, ts_7d, ts_30d, date_key = _cutoffs(spark, as_of_date)
+
     # Active orders placed strictly before as_of_ts
-    orders = frames["fact_orders"].filter(
+    orders = _with_calendar(frames["fact_orders"], calendar).filter(
         (F.col("order_ts") < F.lit(as_of_ts)) & (~F.coalesce(F.col("is_deleted"), F.lit(False)))
     )
 
     validate_feature_currency(orders, "fact_orders")
 
     # Recency, frequency, monetary aggregations per (channel, customer_id)
-    order_aggs = orders.groupBy("channel", "customer_id").agg(
+    order_aggs = orders.groupBy(*group, "channel", "customer_id").agg(
         F.max("order_ts").alias("last_order_ts"),
         F.datediff(F.lit(eval_date), F.to_date(F.max("order_ts"))).alias("days_since_last_order"),
         checked_int(F.count("order_key")).alias("lifetime_order_count"),
@@ -101,7 +130,7 @@ def compute_customer_daily_features(
     # Returns within dual-timestamp boundary (order_ts < as_of_ts AND return_ts < as_of_ts)
     # for orders placed in the 30-day window
     returns = frames["fact_returns"].join(
-        orders.select("order_key", "order_ts", "customer_id"),
+        orders.select(*group, "order_key", "order_ts", "customer_id"),
         on="order_key",
         how="inner",
     )
@@ -113,7 +142,7 @@ def compute_customer_daily_features(
 
     validate_feature_currency(valid_returns_30d, "fact_returns")
 
-    return_aggs = valid_returns_30d.groupBy("channel", "customer_id").agg(
+    return_aggs = valid_returns_30d.groupBy(*group, "channel", "customer_id").agg(
         checked_int(F.countDistinct("order_key")).alias("returned_orders_30d"),
         F.coalesce(F.sum("refund_amount"), F.lit(0))
         .cast("decimal(18,2)")
@@ -131,9 +160,10 @@ def compute_customer_daily_features(
     dim_chan = frames["dim_channel"].select("channel_key", "channel").distinct()
 
     joined = (
-        dim_cust.join(dim_chan, on="channel", how="left")
-        .join(order_aggs, on=["channel", "customer_id"], how="left")
-        .join(return_aggs, on=["channel", "customer_id"], how="left")
+        _with_calendar(dim_cust, calendar)
+        .join(dim_chan, on="channel", how="left")
+        .join(order_aggs, on=[*group, "channel", "customer_id"], how="left")
+        .join(return_aggs, on=[*group, "channel", "customer_id"], how="left")
     )
 
     result = joined.select(
@@ -143,7 +173,7 @@ def compute_customer_daily_features(
                 F.lit(run_id),
                 F.col("channel"),
                 F.col("customer_id"),
-                F.lit(eval_date.isoformat()),
+                F.lit(eval_date).cast("string"),
             ),
             256,
         ).alias("customer_feature_key"),
@@ -196,21 +226,16 @@ def compute_product_daily_features(
     frames: dict[str, Any],
     run_id: str,
     pub_id: str,
-    as_of_date: str | date,
+    as_of_date: str | date | list[str | date],
 ) -> Any:
-    """Compute point-in-time feat_product_daily for a single as_of_date."""
+    """Compute point-in-time feat_product_daily for one or more dates."""
     from pyspark.sql import functions as F
     from pyspark.sql.types import DateType, IntegerType, TimestampType
 
-    eval_date = _to_date(as_of_date)
-    next_date = eval_date + timedelta(days=1)
-    as_of_ts = datetime.combine(next_date, time(0, 0, 0))
-    ts_7d = datetime.combine(next_date - timedelta(days=7), time(0, 0, 0))
-    ts_30d = datetime.combine(next_date - timedelta(days=30), time(0, 0, 0))
-    date_key = int(eval_date.strftime("%Y%m%d"))
+    calendar, group, eval_date, as_of_ts, ts_7d, ts_30d, date_key = _cutoffs(spark, as_of_date)
 
     # Active orders placed strictly before as_of_ts
-    orders = frames["fact_orders"].filter(
+    orders = _with_calendar(frames["fact_orders"], calendar).filter(
         (F.col("order_ts") < F.lit(as_of_ts)) & (~F.coalesce(F.col("is_deleted"), F.lit(False)))
     )
 
@@ -218,7 +243,7 @@ def compute_product_daily_features(
     items = (
         frames["fact_order_items"]
         .join(
-            orders.select("order_key"),
+            orders.select(*group, "order_key"),
             on="order_key",
             how="inner",
         )
@@ -228,7 +253,7 @@ def compute_product_daily_features(
     validate_feature_currency(orders, "fact_orders")
     validate_feature_currency(items, "fact_order_items")
 
-    item_aggs = items.groupBy("channel", "product_id").agg(
+    item_aggs = items.groupBy(*group, "channel", "product_id").agg(
         checked_int(
             F.countDistinct(F.when(F.col("order_ts") >= F.lit(ts_7d), F.col("order_key")))
         ).alias("orders_7d"),
@@ -279,7 +304,7 @@ def compute_product_daily_features(
     returns = (
         frames["fact_returns"]
         .join(
-            orders.select("order_key", "order_ts"),
+            orders.select(*group, "order_key", "order_ts"),
             on="order_key",
             how="inner",
         )
@@ -288,7 +313,7 @@ def compute_product_daily_features(
 
     validate_feature_currency(returns, "fact_returns")
 
-    return_aggs = returns.groupBy("channel", "product_key").agg(
+    return_aggs = returns.groupBy(*group, "channel", "product_key").agg(
         checked_int(F.count(F.when(F.col("order_ts") >= F.lit(ts_7d), F.col("return_key")))).alias(
             "return_count_7d"
         ),
@@ -322,9 +347,10 @@ def compute_product_daily_features(
     dim_chan = frames["dim_channel"].select("channel_key", "channel").distinct()
 
     joined = (
-        dim_prod.join(dim_chan, on="channel", how="left")
-        .join(item_aggs, on=["channel", "product_id"], how="left")
-        .join(return_aggs, on=["channel", "product_key"], how="left")
+        _with_calendar(dim_prod, calendar)
+        .join(dim_chan, on="channel", how="left")
+        .join(item_aggs, on=[*group, "channel", "product_id"], how="left")
+        .join(return_aggs, on=[*group, "channel", "product_key"], how="left")
     )
 
     result = joined.select(
@@ -334,7 +360,7 @@ def compute_product_daily_features(
                 F.lit(run_id),
                 F.col("channel"),
                 F.col("product_id"),
-                F.lit(eval_date.isoformat()),
+                F.lit(eval_date).cast("string"),
             ),
             256,
         ).alias("product_feature_key"),
@@ -417,4 +443,14 @@ def build_features(
     return {
         "feat_customer_daily": combined_cust,
         "feat_product_daily": combined_prod,
+    }
+
+
+def build_calendar_features(spark, frames, run_id, pub_id, dates):
+    """Compute many cutoffs in one plan without replicating a union branch per date."""
+    return {
+        "feat_customer_daily": compute_customer_daily_features(
+            spark, frames, run_id, pub_id, dates
+        ),
+        "feat_product_daily": compute_product_daily_features(spark, frames, run_id, pub_id, dates),
     }

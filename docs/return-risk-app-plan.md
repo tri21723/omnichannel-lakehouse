@@ -115,6 +115,7 @@ ml:
 - Dùng `stable_seed` với luồng ngẫu nhiên riêng cho khách, SKU, seller, giá, thời gian, hoàn và độ trễ. Nhiều SKU cùng seller, giá theo category, chiết khấu hợp lệ. Giữ một dòng/đơn và hoàn toàn bộ net trong MVP để đối soát Walmart. Bỏ biến hằng khỏi model.
 - Sinh xác suất bằng sigmoid của intercept, category, chất lượng SKU/seller ẩn, xu hướng khách ẩn, qty, giá tương đối, discount, kênh, mùa vụ và nhiễu. Hiệu chỉnh intercept trên seed phát triển. Tách đơn vị USD/VND. Kiểm tra tín hiệu theo nhiều seed, phân phối delay và tỷ lệ hoàn theo nhóm. Không điều chỉnh generator theo kết quả final test.
 
+<a id="fixture-calendar"></a>
 ### 4.3. Lịch UTC và nhãn có thể quan sát
 
 Theo [dp3_labels.py](../spark/lib/dp3_labels.py), cutoff của ngày D là 00:00 UTC ngày D+1. Đơn mature khi `order_ts + 14 days < cutoff`. Chấp nhận hoàn tại đúng cuối horizon nếu `return_ts < cutoff`. Đơn chưa mature giữ `is_returned = NULL` kể cả khi đã thấy sự kiện hoàn.
@@ -263,8 +264,8 @@ Mỗi bước có test, tài liệu, `make lint`, `make test` và commit Convent
 
 ### M1B · Dữ liệu huấn luyện
 
-- [ ] Benchmark DP3 theo §4.3, ghi cấu hình và kết quả trong `docs/benchmarks/`. Đóng băng fixture đủ lịch sử sau đo đạc.
-- [ ] `make prepare-ml-fixture` chạy Bronze → Silver → Gold → DP3 → DP4. Kiểm tra coverage ngày D−1, ba mốc nhãn, cửa sổ DP4, replay và dữ liệu cả bốn run theo §2.
+- [x] [Benchmark DP3](benchmarks/return-risk-dp3.md) đủ 7, 30, 60 và 120 ngày. Chốt fixture `a357ac39beb97a574d58` với 24.000 đơn trong 120 ngày, dùng lịch broadcast theo [ADR-0020](adr/0020-return-risk-backfill.md).
+- [x] `make prepare-ml-fixture` chạy Bronze → Silver → Gold → DP3 → DP4. Đã xác minh D−1 từ D31, ba mốc nhãn và 6.000 đơn DP4 tháng 4. Hai lần chạy cho kết quả giống nhau, bảo toàn cả ba run cũ theo §2.
 
 ### M2A · Dataset point-in-time
 

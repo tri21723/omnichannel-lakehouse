@@ -40,12 +40,13 @@ def save_state(path: Path, state: dict) -> None:
     temporary.replace(path)
 
 
-def content_summary(df: Any) -> dict:
+def grouped_content(df: Any, *keys: str) -> Any:
     from pyspark.sql import functions as F
 
     digest = F.sha2(F.to_json(F.struct(*CONTENT), {"ignoreNullFields": "false"}), 256)
-    result = (
-        df.select(digest.alias("digest"))
+    return (
+        df.select(*keys, digest.alias("digest"))
+        .groupBy(*keys)
         .agg(
             F.count("*").alias("rows"),
             *[
@@ -55,9 +56,11 @@ def content_summary(df: Any) -> dict:
                 for start in (1, 16)
             ],
         )
-        .first()
-        .asDict()
     )
+
+
+def content_summary(df: Any) -> dict:
+    result = grouped_content(df).first().asDict()
     return {k: str(v) if v is not None else "0" for k, v in result.items()}
 
 
@@ -143,10 +146,25 @@ def verify_state(spark: Any, state: dict, args: Any, input_hash: str) -> bool:
     return bool(state["tables"])
 
 
-def replace_slice(spark: Any, table: str, df: Any, args: Any) -> dict:
+def replace_slice(spark: Any, table: str, df: Any, args: Any, *, dates=None) -> dict:
+    from datetime import date
+
+    from pyspark.sql import functions as F
+
     ensure_table(spark, table)
     selected = slice_filter(args)
-    from pyspark.sql import functions as F
+    date_filter = f"t._run_date = DATE '{args.run_date}'"
+    if dates is not None:
+        days = [date.fromisoformat(d) for d in dates]
+        if not days:
+            raise ValueError("Empty date scope")
+        selected = (
+            (F.col("_dataset_run_id") == args.run_id)
+            & (F.col("_channel") == args.channel)
+            & (F.col("_source_type") == args.source)
+            & F.col("_run_date").isin(days)
+        )
+        date_filter = "t._run_date IN (" + ",".join(f"DATE '{d}'" for d in days) + ")"
 
     if df.filter(~F.coalesce(selected, F.lit(False))).limit(1).count():
         raise ValueError("Output escapes selected slice")
@@ -163,7 +181,7 @@ def replace_slice(spark: Any, table: str, df: Any, args: Any) -> dict:
     spark.sql(
         f"""MERGE INTO {table} t USING bronze_replacement s
         ON s._replace AND t._dataset_run_id = '{args.run_id}'
-        AND t._channel = '{args.channel}' AND t._run_date = DATE '{args.run_date}'
+        AND t._channel = '{args.channel}' AND {date_filter}
         AND t._source_type = '{args.source}'
         WHEN MATCHED THEN DELETE
         WHEN NOT MATCHED AND NOT s._replace THEN INSERT ({names}) VALUES ({values})"""

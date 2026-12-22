@@ -129,6 +129,26 @@ verify-sources: ## Reconcile local/S3 bytes and SQL rows without rewriting data
 
 # Every Spark driver (make or Airflow) takes the shared lock in /runtime (ADR-0013 §3).
 DRIVER_LOCK := python -m spark.lib.driver_lock --
+ML_RUN = $(BATCH) run --rm --no-deps --name omnichannel-spark-driver spark-submit $(DRIVER_LOCK)
+.PHONY: ml-fixture-sources prepare-ml-fixture benchmark-ml-fixture
+ml-fixture-sources:
+	@set -e; for config in fixtures/bronze config fixtures/orchestration fixtures/ml; do \
+		$(MAKE) gen-sources GEN_ARGS="--insert-only --config generators/$$config.yaml"; \
+	done
+
+prepare-ml-fixture: ml-fixture-sources ## Bootstrap missing fixtures, publish ML through DP4 and verify all runs
+	$(ML_RUN) python -m spark.jobs.prepare_fixture
+
+benchmark-ml-fixture: ml-fixture-sources ## Measure isolated 7/30/60/120 day DP3 calendars on ML Gold
+	$(ML_RUN) python -m spark.jobs.prepare_fixture --gold-only
+	@set -e; for n in 7 30 60 120; do \
+		$(MAKE) ml-fixture-step STEP=benchmark RUN_ID=a357ac39beb97a574d58 RUN_DATE=2026-04-30 SIZE=$$n; \
+	done
+
+ML_DRIVER = $(ML_RUN) /opt/spark/bin/spark-submit /app/spark/jobs/ml_fixture.py
+.PHONY: ml-fixture-step
+ml-fixture-step:
+	$(ML_DRIVER) --step $(STEP) --run-id $(RUN_ID) --mode incremental --run-date $(RUN_DATE) $(if $(SIZE),--size $(SIZE))
 BATCH := docker compose --env-file .env -f docker/compose.core.yml -f docker/compose.batch.yml --profile core --profile batch
 ORCH := docker compose --env-file .env -f docker/compose.core.yml -f docker/compose.batch.yml -f docker/compose.orchestration.yml --profile core --profile batch --profile orch
 QUERY := docker compose --env-file .env -f docker/compose.core.yml -f docker/compose.batch.yml -f docker/compose.query.yml --profile core --profile batch --profile query
