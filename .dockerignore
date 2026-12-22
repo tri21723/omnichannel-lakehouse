@@ -28,3 +28,10 @@ spark/**/__pycache__/
 !datahub/
 !datahub/**
 datahub/**/__pycache__/
+!docker/images/Dockerfile.ml
+!docker/ml/
+!docker/ml/requirements.lock
+!docker/ml/server.py
+!ml/
+!ml/**
+ml/**/__pycache__/

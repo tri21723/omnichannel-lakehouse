@@ -19,9 +19,9 @@ env: ## Generate local credentials; preserve an existing .env
 lint: ## Check Python, YAML and SQL
 	$(BIN)/ruff check .
 	$(BIN)/black --check .
-	$(BIN)/yamllint generators/fixtures/ml.yaml docker/compose.ml-bronze-test.yml
+	$(BIN)/yamllint docker/compose.ml.yml ml/contracts/features.yaml generators/fixtures/ml.yaml docker/compose.ml-bronze-test.yml
 	$(BIN)/yamllint .github .pre-commit-config.yaml .yamllint.yml generators/config.yaml generators/stream.yaml generators/fixtures/stream-small.yaml generators/fixtures/stream-bench.yaml generators/cdc.yaml docker/compose.core.yml docker/compose.batch.yml docker/compose.bronze-test.yml docker/compose.orchestration.yml docker/compose.query.yml docker/compose.stream.yml docker/compose.cdc.yml docker/compose.governance.yml
-	for script in docker/core/*.sh docker/batch/*.sh; do sh -n "$$script" || exit; done
+	for script in docker/ml/*.sh docker/core/*.sh docker/batch/*.sh; do sh -n "$$script" || exit; done
 	for script in docker/stream/*.sh docker/cdc/*.sh docker/governance/*.sh; do bash -n "$$script" || exit; done
 	$(BIN)/sqlfluff lint sql
 	cd sql/trino && ../../$(BIN)/sqlfluff lint .
@@ -44,7 +44,13 @@ test-ml-bronze: build-ml-bronze-minio ## Replay all five channels plus Walmart J
 build-ml-bronze-minio:
 	docker build -f docker/images/Dockerfile.minio --target server -t omnichannel/ml-bronze-minio:m1a .
 
-.PHONY: check-risk-pins test-risk-ddl
+.PHONY: lock-ml check-risk-pins test-risk-ddl
+lock-ml: ## Resolve the isolated ML image on Linux amd64
+	@set -e; { grep -E '^(mlflow|lightgbm|scikit-learn)==' docker/requirements-return-risk.txt; echo boto3; echo psycopg2-binary; } | \
+	docker run --rm -i python:3.11.11-slim-bookworm sh -ec \
+	'cat >/tmp/direct; pip install --quiet --disable-pip-version-check --ignore-installed --dry-run --only-binary=:all: --report - -r /tmp/direct' | \
+	$(PYTHON) docker/ml/lock.py >docker/ml/requirements.tmp; mv docker/ml/requirements.tmp docker/ml/requirements.lock
+
 check-risk-pins: ## Resolve M0 pins on Python 3.11 without installing ML packages
 	docker run --rm -i python:3.11.11-slim-bookworm sh -ec \
 		'cat >/tmp/requirements.txt; python -m pip install --dry-run --only-binary=:all: --no-cache-dir -r /tmp/requirements.txt' \
@@ -650,3 +656,30 @@ gov-idempotency: ## Rerun gov-refresh and require an identical inventory (URN ha
 .PHONY: gov-inventory
 gov-inventory: ## Dataset counts per platform + URN-set hash from DataHub (LIST=1 prints the URNs)
 	$(GOV) run --rm --no-deps -w /app/datahub --entrypoint python datahub-ingest -m tools.inventory $(if $(LIST),--list)
+
+ML_STACK = $(BATCH) -f docker/compose.ml.yml --profile ml
+ML_TRAINER = $(ML_STACK) run --rm --no-deps -e GIT_PYTHON_REFRESH=quiet -e RISK_GIT_COMMIT=$(shell git rev-parse HEAD) trainer python -m
+.PHONY: env-ml build-ml up-ml export-ml-inputs smoke-ml train-ml ablation-ml verify-ml-model test-ml down-ml
+env-ml: env
+	$(PYTHON) docker/ml/env.py
+build-ml: env-ml
+	$(ML_STACK) build trainer
+up-ml: build-ml
+	$(ML_STACK) up -d --wait mlflow
+down-ml:
+	$(ML_STACK) stop mlflow
+export-ml-inputs: env-ml build-batch
+	$(ML_STACK) run --rm --no-deps --name omnichannel-spark-driver spark-submit $(DRIVER_LOCK) /opt/spark/bin/spark-submit /app/spark/jobs/risk_inputs.py --run-date 2026-04-30 --mode incremental
+smoke-ml:
+	$(ML_STACK) run --rm --no-deps -e GIT_PYTHON_REFRESH=quiet mlflow python -m ml.smoke
+.PHONY: dataset-ml
+dataset-ml: export-ml-inputs
+	$(ML_TRAINER) ml.dataset
+train-ml: export-ml-inputs
+	$(ML_TRAINER) ml.train
+ablation-ml:
+	$(ML_TRAINER) ml.ablation
+verify-ml-model:
+	$(ML_TRAINER) ml.registry
+test-ml:
+	$(ML_TRAINER) unittest discover -s ml/tests

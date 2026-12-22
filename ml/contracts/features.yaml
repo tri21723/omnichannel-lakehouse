@@ -1,0 +1,24 @@
+version: order-risk-v1
+grain: [dataset_run_id, channel, order_key]
+timezone: UTC
+features:
+  - {name: channel, type: str, default: UNKNOWN, available: order}
+  - {name: category, type: str, default: UNKNOWN, available: order}
+  - {name: fulfillment_type, type: str, default: UNKNOWN, available: order}
+  - {name: total_qty, type: int, default: 0, available: order}
+  - {name: hour_utc, type: int, default: 0, available: order}
+  - {name: weekend, type: int, default: 0, available: order}
+  - {name: discount_ratio, type: float, default: 0, available: order}
+  - {name: price_index, type: float, default: 1, available: order}
+  - {name: customer_orders_7d, type: int, default: 0, available: previous_midnight}
+  - {name: customer_orders_30d, type: int, default: 0, available: previous_midnight}
+  - {name: customer_returned_orders_30d, type: int, default: 0, available: previous_midnight}
+  - {name: customer_return_rate_30d, type: float, default: 0, available: previous_midnight}
+  - {name: product_orders_7d, type: int, default: 0, available: previous_midnight}
+  - {name: product_orders_30d, type: int, default: 0, available: previous_midnight}
+  - {name: product_return_count_7d, type: int, default: 0, available: previous_midnight}
+  - {name: product_return_count_30d, type: int, default: 0, available: previous_midnight}
+  - {name: product_return_rate_30d, type: float, default: 0, available: previous_midnight}
+  - {name: customer_cold, type: int, default: 1, available: previous_midnight}
+  - {name: product_cold, type: int, default: 1, available: previous_midnight}
+  - {name: aov_ratio, type: float, default: 1, available: previous_midnight}

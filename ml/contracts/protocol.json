@@ -1,0 +1,60 @@
+{
+  "version": "m2-v1",
+  "run_id": "a357ac39beb97a574d58",
+  "seed": 42,
+  "seeds": [
+    42,
+    73,
+    101
+  ],
+  "start": "2026-01-01",
+  "horizon": 14,
+  "days": 120,
+  "orders_per_day": 200,
+  "splits": {
+    "train": [
+      31,
+      57,
+      71
+    ],
+    "validation": [
+      72,
+      75,
+      92
+    ],
+    "calibration": [
+      76,
+      78,
+      92
+    ],
+    "test": [
+      93,
+      106,
+      120
+    ],
+    "immature": [
+      58,
+      71,
+      71
+    ]
+  },
+  "k": 20,
+  "tiers": [
+    0.15,
+    0.25
+  ],
+  "gate": {
+    "auc": 0.72,
+    "min_lift": 1.25
+  },
+  "decision": "review-v1",
+  "feature_policy": "feature-policy-v4",
+  "label_policy": "return-label-policy-v3",
+  "tree": {
+    "n_estimators": 100,
+    "num_leaves": 12,
+    "learning_rate": 0.04,
+    "min_child_samples": 45,
+    "reg_lambda": 2
+  }
+}
