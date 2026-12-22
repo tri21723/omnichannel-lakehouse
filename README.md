@@ -158,6 +158,23 @@ make prepare-ml-fixture     # kiểm tra replay và các snapshot đã ghim
 Xem [benchmark M1B](docs/benchmarks/return-risk-dp3.md) và
 [cách chạy lại khi gián đoạn](docs/runbook.md#ml-fixture).
 
+Huấn luyện trên fixture M1B với Python 3.11 trong container riêng. MLflow chạy
+tại [127.0.0.1:5000](http://127.0.0.1:5000). Không cần bật Airflow hay DataHub.
+
+```sh
+make env-ml up-ml smoke-ml
+make test-ml dataset-ml
+make train-ml ablation-ml verify-ml-model
+make test-ml-rollback
+make report-ml               # JSON của candidate, đọc được khi đã tắt MLflow
+make down-ml                 # chỉ dừng tracking server
+```
+
+Xem [kết quả E0–E5](docs/benchmarks/return-risk-ablation.md) và
+[runbook ML](docs/runbook.md#ml-training). Mỗi lần train tạo một run mới.
+M2 chỉ đặt alias `candidate`. Dùng `make report-ml MODEL_VERSION=1` để xem lại
+thí nghiệm cũ mà không huấn luyện lại.
+
 `make down` dừng mọi dịch vụ và **giữ volume**. Credential nằm trong `.env`; các lệnh smoke/verify
 chạy tuần tự (không chạy song song nhiều Spark driver).
 

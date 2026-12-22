@@ -124,3 +124,27 @@ class DatasetTest(unittest.TestCase):
         meta["provenance"]["lh.gold." + LABEL][day(71)]["gold_publication_id"] = "other"
         with self.assertRaises(ValueError):
             validate_pins(manifest)
+
+    def test_legacy_45_day_calendar(self):
+        stamps = pd.date_range("2026-01-01", periods=45, tz="UTC").repeat(300)
+        rows = pd.DataFrame(
+            {
+                "order_key": range(len(stamps)),
+                "order_ts": stamps,
+                "channel": "amazon",
+                "_dataset_run_id": "legacy",
+            }
+        )
+        cutoff = pd.Timestamp("2026-02-15", tz="UTC")
+        mature = rows.order_ts < pd.Timestamp("2026-02-01", tz="UTC")
+        labels = rows.drop(columns="order_ts").assign(
+            as_of_date="2026-02-14",
+            as_of_ts=cutoff,
+            is_mature=mature,
+            horizon_days=14,
+            is_returned=mature.where(mature).map({True: 0}),
+            first_return_ts=None,
+        )
+        self.assertEqual(len(attach_labels(rows[mature], labels, "train", "2026-02-14")), 9300)
+        censored = attach_labels(rows[~mature], labels, "immature", "2026-02-14")
+        self.assertEqual(censored.is_returned.isna().sum(), 4200)

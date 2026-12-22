@@ -269,12 +269,12 @@ Mỗi bước có test, tài liệu, `make lint`, `make test` và commit Convent
 
 ### M2A · Dataset point-in-time
 
-- [ ] Tạo contract, `ml/dataset.py` và test thời gian, zero history, dữ liệu tương lai, sai pin và fan-out. Lưu manifest theo split, ngày chốt, số đơn, prevalence và seed.
+- [x] [Contract 20 biến](../ml/contracts/features.yaml) và [dataset](../ml/dataset.py) đã đối chiếu sáu snapshot M1B. Test UTC, cold-start, dữ liệu tương lai, sai pin và fan-out đã qua. Manifest ghi split, mốc chốt, số đơn, prevalence và seed.
 
 ### M2B · MLflow và thí nghiệm
 
-- [ ] Tạo `docker/compose.ml.yml`, `docker/ml/env.py`, policy bucket và môi trường trainer riêng. Kiểm tra role và artifact round-trip.
-- [ ] Hoàn thành `ml/train.py`, `ml/evaluate.py`, `ml/ablation.py`. Ghi kết quả vào `docs/benchmarks/return-risk-ablation.md`, kèm split và giới hạn dữ liệu mô phỏng. Đăng ký candidate, test từ chối và rollback. Lưu báo cáo theo version để App đọc được khi MLflow tắt.
+- [x] [Profile ml](../docker/compose.ml.yml) gồm MLflow, bootstrap MinIO và trainer độc lập. Đã kiểm tra quyền, PostgreSQL, lưu và đọc lại artifact qua proxy. [ADR-0021](adr/0021-risk-training.md) ghi cách chốt ngưỡng.
+- [x] [Kết quả E0–E5](benchmarks/return-risk-ablation.md) và báo cáo offline theo version. Candidate LightGBM v1 đã kiểm tra tải lại, từ chối và rollback. Giữ nguyên candidate cho M3 và M4, chưa promote champion.
 
 ### M3 · Batch scoring và dữ liệu phục vụ
 
@@ -338,7 +338,9 @@ E3/E4 chỉ chạy trong thí nghiệm, tuyệt đối không đăng ký champio
 ```sh
 make env-ml up-ml smoke-ml
 make prepare-ml-fixture
+make test-ml dataset-ml
 make train-ml ablation-ml verify-ml-model
+make test-ml-rollback report-ml
 make score-return-risk verify-return-risk
 make env-app build-app up-app smoke-app
 ```

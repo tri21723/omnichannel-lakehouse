@@ -93,7 +93,7 @@ restart-core: ## Restart core services while preserving named volumes
 status-core: ## Show core service status
 	$(COMPOSE) ps -a
 
-down: ## Stop core, batch, orch, query and stream services without deleting volumes
+down: ## Stop all configured profiles without deleting volumes
 	$(ALL_PROFILES) down
 
 logs: ## Follow logs; optionally SVC=postgres, minio, spark-master, airflow or trino
@@ -158,7 +158,7 @@ ml-fixture-step:
 BATCH := docker compose --env-file .env -f docker/compose.core.yml -f docker/compose.batch.yml --profile core --profile batch
 ORCH := docker compose --env-file .env -f docker/compose.core.yml -f docker/compose.batch.yml -f docker/compose.orchestration.yml --profile core --profile batch --profile orch
 QUERY := docker compose --env-file .env -f docker/compose.core.yml -f docker/compose.batch.yml -f docker/compose.query.yml --profile core --profile batch --profile query
-ALL_PROFILES := docker compose --env-file .env -f docker/compose.core.yml -f docker/compose.batch.yml -f docker/compose.orchestration.yml -f docker/compose.query.yml -f docker/compose.stream.yml -f docker/compose.cdc.yml -f docker/compose.governance.yml --profile core --profile batch --profile orch --profile query --profile stream --profile cdc --profile governance
+ALL_PROFILES := docker compose --env-file .env -f docker/compose.core.yml -f docker/compose.batch.yml -f docker/compose.orchestration.yml -f docker/compose.query.yml -f docker/compose.stream.yml -f docker/compose.cdc.yml -f docker/compose.governance.yml --profile core --profile batch --profile orch --profile query --profile stream --profile cdc --profile governance $(if $(shell grep -qs '^MLFLOW_S3_SECRET_KEY=.' .env && echo enabled),-f docker/compose.ml.yml --profile ml)
 ORCH_GOV := docker compose --env-file .env -f docker/compose.core.yml -f docker/compose.batch.yml -f docker/compose.orchestration.yml -f docker/compose.stream.yml -f docker/compose.governance.yml --profile core --profile batch --profile orch --profile stream --profile governance
 GOV := docker compose --env-file .env -f docker/compose.core.yml -f docker/compose.batch.yml -f docker/compose.stream.yml -f docker/compose.governance.yml --profile core --profile batch --profile stream --profile governance
 CDC := docker compose --env-file .env -f docker/compose.core.yml -f docker/compose.stream.yml -f docker/compose.cdc.yml --profile core --profile stream --profile cdc
@@ -683,3 +683,11 @@ verify-ml-model:
 	$(ML_TRAINER) ml.registry
 test-ml:
 	$(ML_TRAINER) unittest discover -s ml/tests
+
+.PHONY: report-ml
+report-ml: ## Read the versioned report offline via the trainer volume
+	@$(ML_TRAINER) ml.report $(if $(MODEL_VERSION),--version $(MODEL_VERSION))
+
+.PHONY: test-ml-rollback
+test-ml-rollback: ## Inject a registry readback failure on a disposable probe alias
+	$(ML_TRAINER) ml.rollback_probe

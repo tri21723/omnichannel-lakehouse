@@ -683,3 +683,32 @@ holder acquired the lock. The test now waits for a signal from the locked child.
 For a real busy driver, let the active job finish before retrying. During large
 DP4 exports, a quiet Spark log can mean JDBC batches are still executing. The
 writer resolves JDBC NULL types only for null values to limit Py4J calls.
+
+<a id="ml-training"></a>
+## M2 training and registry
+
+1. Use the M1B volumes and the core and batch profiles. Run `make env-ml up-ml
+   smoke-ml`. Bootstrap preserves existing secrets. MLflow binds to loopback port
+   5000. The smoke test checks a PostgreSQL run, denied access to sources and other
+   buckets, then uploads and downloads a test artifact through the MLflow proxy.
+2. Run `make test-ml dataset-ml`. Inputs are read from the content-addressed
+   projection of the M1B verified archive on `risk-inputs`. A missing snapshot or
+   mismatched manifest requires investigation of the original pins. Do not substitute
+   the latest Gold ledger. Rebuild with `make build-ml` after editing trainer code.
+3. Run `make train-ml` once to select and calibrate a model. Run `make ablation-ml`
+   to evaluate the frozen candidate and register it. The selected run is stored under
+   `/reports/selected.json` in the `risk-reports` volume. Run one trainer at a time.
+   Repeating ablation on the current registered run verifies it without creating a version.
+4. Run `make verify-ml-model test-ml-rollback` while MLflow is up. The second command
+   simulates a readback error with a disposable alias and checks that the original
+   aliases remain intact. The real champion is reserved for release after parity.
+   Run `make down-ml` to stop the server. `make report-ml MODEL_VERSION=1` reads
+   the cached JSON via the trainer image without a network call to MLflow.
+
+If MLflow exits 137 with OOMKilled, check that the container uses one worker and
+`MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false`. The default job executor exceeded the
+512 MiB budget on this host. Run smoke checks in their separate container. The
+server peak after the restart and model verification was about 414 MiB.
+
+The image uses `docker/ml/requirements.lock` with hashes for Linux amd64 wheels.
+Use `make lock-ml` only for a reviewed refresh, then rebuild and repeat runtime checks.
