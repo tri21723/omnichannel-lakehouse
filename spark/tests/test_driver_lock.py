@@ -48,6 +48,7 @@ def test_cli_requires_command_and_strips_separator(tmp_path):
 
 
 def test_wait_acquires_lock_released_by_another_process(tmp_path):
+    import select
     import subprocess
     import time
 
@@ -62,16 +63,20 @@ def test_wait_acquires_lock_released_by_another_process(tmp_path):
             "--",
             sys.executable,
             "-c",
-            "import time; time.sleep(1.5)",
-        ]
+            "import os, time; os.write(1, b'ready'); time.sleep(1.5)",
+        ],
+        stdout=subprocess.PIPE,
     )
     try:
-        time.sleep(0.5)
+        # The child starts inside run_locked, after flock succeeds even on a busy host.
+        assert select.select([holder.stdout], [], [], 10)[0]
+        assert holder.stdout.read(5) == b"ready"
         started = time.monotonic()
         assert run_locked([sys.executable, "-c", "pass"], lock, wait=10) == 0
         assert time.monotonic() - started >= 0.5
     finally:
         holder.wait()
+        holder.stdout.close()
 
 
 def test_wait_times_out_with_busy_exit(tmp_path):
