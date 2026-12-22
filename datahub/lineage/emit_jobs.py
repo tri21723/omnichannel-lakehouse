@@ -13,7 +13,7 @@ import json
 import os
 from pathlib import Path
 
-from lineage import jobs
+from lineage import jobs, risk
 from lineage.emit_lineage import load
 
 
@@ -46,7 +46,7 @@ def emit(records: list[dict], server: str) -> None:
             MetadataChangeProposalWrapper(entityUrn=flow["urn"], aspect=StatusClass(removed=False)),
         ]
         for task in flow["tasks"]:
-            properties = {"operator": task["operator"]}
+            properties = {"operator": task["operator"], **task.get("properties", {})}
             # Task order is not data flow: DataHub draws inputDatajobs as lineage (e.g. the Amazon
             # prefix would appear upstream of TikTok Bronze), so the order is a property only.
             if task["upstream_jobs"]:
@@ -90,6 +90,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     records = jobs.flows(json.loads(args.dags.read_text()), load(args.runtime))
+    records.extend(jobs.risk_jobs(risk.publications(args.runtime)))
     canonical = json.dumps(records, sort_keys=True).encode()
     summary = {
         "event": "jobs_built",

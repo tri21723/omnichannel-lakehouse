@@ -232,3 +232,31 @@ def external_datasets(edges: Lineage) -> set[str]:
     """S3 prefixes have no recipe; the emitter declares them so they are real entities."""
     every = set(edges) | {u for ups in edges.values() for u in ups}
     return {urn for urn in every if ":dataPlatform:s3," in urn}
+
+
+RISK_INPUTS = (
+    "fact_orders",
+    "fact_order_items",
+    "fact_returns",
+    "dim_product",
+    "feat_customer_daily",
+    "feat_product_daily",
+)
+TRAIN_INPUTS = (*[t for t in RISK_INPUTS if t != "fact_returns"], "lbl_order_return")
+PREDICTION = "pred_order_return_risk"
+
+
+def risk_edges(prefix: str = "") -> Lineage:
+    prediction = iceberg("lh.gold." + prefix + PREDICTION)
+
+    def wh(table):
+        return postgres("sources.warehouse." + prefix + table)
+
+    return {
+        prediction: {iceberg("lh.gold." + table) for table in RISK_INPUTS},
+        wh(PREDICTION): {prediction},
+        wh("risk_export_state"): {prediction, postgres("sources.warehouse.export_state")},
+        wh("risk_order_features"): {prediction, wh(PREDICTION)},
+        wh("risk_customer_latest"): {iceberg("lh.gold.feat_customer_daily")},
+        wh("risk_product_latest"): {iceberg("lh.gold.feat_product_daily")},
+    }

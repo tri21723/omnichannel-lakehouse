@@ -17,6 +17,7 @@ JOB_DAGS = {
     "dp3_features",
     "dp3_return_labels",
     "dp4_warehouse",
+    "dp5_return_risk",
     "dp1_stream_bronze",
 }
 RUN = "b1e64afaff0176de180a"
@@ -28,7 +29,9 @@ def dagbag():
 
 
 def render(task, ds="2026-01-02", run=RUN):
-    return task.render_template(task.bash_command, {"params": {"dataset_run_id": run}, "ds": ds})
+    return task.render_template(
+        task.bash_command, {"params": {"dataset_run_id": run, "model_version": "1"}, "ds": ds}
+    )
 
 
 def test_dags_import_without_errors(dagbag):
@@ -48,7 +51,13 @@ def test_every_dag_follows_defaults(dagbag):
         assert dag.max_active_runs == 1, dag_id
         assert dag.catchup is False, dag_id
         assert "omnichannel" in dag.tags, dag_id
-        if dag_id not in ("maintenance_iceberg", "query_checks", "dp1_cdc", "datahub_ingest"):
+        if dag_id not in (
+            "dp5_return_risk",
+            "maintenance_iceberg",
+            "query_checks",
+            "dp1_cdc",
+            "datahub_ingest",
+        ):
             assert dag.params.get_param("dataset_run_id").value == RUN
         for task in dag.tasks:
             assert task.owner == "data-platform", (dag_id, task.task_id)
@@ -265,7 +274,28 @@ def test_datahub_export_maps_every_spark_task_to_datasets(dagbag):
         if not spark or spark["script"].startswith("maintenance/"):
             continue
         inputs, outputs = jobs.spark_io(spark["script"], spark["args"], edges)
-        if "verify" in (spark["args"].get("--mode"), spark["args"].get("--verify") and "verify"):
+        if "--preflight" in spark["args"] or "verify" in (
+            spark["args"].get("--mode"),
+            spark["args"].get("--verify") and "verify",
+        ):
             assert inputs and not outputs, (dag_id, task_id)
         elif spark["script"] != "dp1_bronze/main.py" and spark["script"] != "dp2_silver/main.py":
             assert outputs, (dag_id, task_id)  # Bronze/Silver outputs come from ledger edges
+
+
+def test_dp5_manual_gates_and_scope(dagbag):
+    dag = dagbag.dags["dp5_return_risk"]
+    assert dag.params["dataset_run_id"] == "a357ac39beb97a574d58"
+    assert dag.params["model_version"] == "1"
+    for name, parents in (
+        ("risk_preflight", set()),
+        ("risk_score", {"risk_preflight"}),
+        ("risk_verify", {"risk_score"}),
+    ):
+        task = dag.get_task(name)
+        assert task.upstream_task_ids == parents and task.retries == 1
+        cmd = render(task, run=dag.params["dataset_run_id"], ds="2026-04-30")
+        assert "--run-date 2026-04-30 --model-version 1 --mode full" in cmd
+        assert ("--verify" in cmd) == (name == "risk_verify")
+        assert ("--preflight" in cmd) == (name == "risk_preflight")
+    assert "dp5_return_risk" not in dagbag.dags["batch_daily"].task_ids

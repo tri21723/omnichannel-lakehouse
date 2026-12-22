@@ -1,0 +1,7 @@
+FROM omnichannel/return-risk:dp5-v1 AS risk
+FROM omnichannel/airflow:3.3.2-spark3.5.5
+COPY --from=risk /opt/risk-python /opt/risk-python
+COPY --from=risk /usr/lib/x86_64-linux-gnu/libgomp.so.1* /usr/lib/x86_64-linux-gnu/
+COPY --from=risk /app/ml /app/ml
+COPY --from=risk /app/spark /app/spark
+ENV RISK_PYTHONPATH=/opt/risk-python:/app DP5_TARGET=candidate

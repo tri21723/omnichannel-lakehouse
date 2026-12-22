@@ -75,6 +75,11 @@ def spark_io(
     elif script == "dp4_warehouse/main.py":
         inputs = _iceberg_all(model.GOLD_UPSTREAMS)
         outputs = {model.postgres(f"sources.warehouse.{name}") for name in model.GOLD_UPSTREAMS}
+    elif script == "dp5_return_risk/main.py":
+        inputs = _iceberg_all(model.RISK_INPUTS)
+        outputs = set(model.risk_edges("candidate_"))
+        if args.get("--preflight") == "true":
+            return inputs, set()
     elif script == "dp1_cdc/main.py":
         inputs, outputs = {model.kafka(model.CDC_TOPIC)}, {model.iceberg(model.CDC_BRONZE)}
     elif script == "dp1_cdc/silver.py":
@@ -93,6 +98,11 @@ def flows(dags: Iterable[Mapping[str, Any]], edges: model.Lineage) -> list[dict[
         for task in sorted(dag["tasks"], key=lambda t: t["task_id"]):
             spark = task.get("spark")
             inputs, outputs = spark_io(spark["script"], spark["args"], edges) if spark else ((), ())
+            if (
+                dag["dag_id"] == "dp5_return_risk"
+                and not model.risk_edges("candidate_").keys() <= edges.keys()
+            ):
+                inputs, outputs = set(), set()
             tasks.append(
                 {
                     "urn": job_urn(dag["dag_id"], task["task_id"]),
@@ -113,4 +123,57 @@ def flows(dags: Iterable[Mapping[str, Any]], edges: model.Lineage) -> list[dict[
                 "tasks": tasks,
             }
         )
+    return result
+
+
+def risk_jobs(scopes: dict) -> list[dict]:
+    """Publish real manual training and release jobs separately from the Airflow candidate."""
+    import json
+
+    result = []
+    for prefix, records in sorted(scopes.items()):
+        for rec in records:
+            pins = rec["pins"]
+            info = pins["model"]
+            name = "return_risk_" + (prefix or "active_") + pins["run"]
+            flow = f"urn:li:dataFlow:(mlflow,{name},{CLUSTER})"
+            tasks = []
+            for stage in ("train_evaluate", "score_publish"):
+                train = stage == "train_evaluate"
+                inputs = _iceberg_all(model.TRAIN_INPUTS if train else model.RISK_INPUTS)
+                outputs = set() if train else set(model.risk_edges(prefix))
+                properties = dict(
+                    model_version=info["version"],
+                    mlflow_run=info["run_id"],
+                    publication_id=rec["publication_id"],
+                    artifact_sha256=info["sha256"],
+                    snapshots=json.dumps(
+                        (info["training"] if train else pins)["snapshots"], sort_keys=True
+                    ),
+                )
+                if not train:
+                    properties["prediction_snapshot"] = str(rec["snapshot"])
+                tasks.append(
+                    dict(
+                        task_id=stage,
+                        urn=f"urn:li:dataJob:({flow},{stage})",
+                        operator="MLflow" if train else "Spark",
+                        script=None,
+                        inputs=sorted(inputs),
+                        outputs=sorted(outputs),
+                        properties=properties,
+                        upstream_jobs=[],
+                    )
+                )
+            result.append(
+                dict(
+                    dag_id=name,
+                    description="Return risk model and DP5 publication",
+                    schedule="manual",
+                    owner="data-platform",
+                    tags=["ml", "returns"],
+                    urn=flow,
+                    tasks=tasks,
+                )
+            )
     return result

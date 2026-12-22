@@ -53,6 +53,24 @@ def evaluate(
         checks.append({"check": check_id, "subjects": len(subjects), "failed": failed})
 
     static = {model.iceberg(f"lh.gold.{t}") for t in model.STATIC_GOLD}
+    # DDL-only DP5 tables have no producer yet. Existing lineage cannot disappear silently.
+    for prefix in ("", "candidate_"):
+        targets = model.risk_edges(prefix)
+        prediction = model.iceberg("lh.gold." + prefix + model.PREDICTION)
+        if prediction not in expected:
+            static.add(prediction)
+            check("risk_ledger_required", sorted(targets), lambda d: not live.get(d))
+        else:
+            check(
+                "risk_reaches_silver",
+                sorted(targets),
+                lambda d: reaches(live, d, lambda u: layer(u) == "silver"),
+            )
+            check(
+                "risk_score_inputs",
+                [prediction],
+                lambda d, required=targets: live.get(d) == required[d],
+            )
     gold = [d for d in datasets if layer(d) == "gold" and d not in static]
     silver = [d for d in datasets if layer(d) == "silver"]
     bronze = [d for d in datasets if layer(d) == "bronze"]

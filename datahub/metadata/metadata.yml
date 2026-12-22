@@ -6,6 +6,10 @@
 owner: data-platform
 
 tags:
+  risk_key: Internal identifiers and pseudonymous keys, do not expose as customer attributes.
+  risk_audit: Publication, policy, version or integrity evidence.
+  risk_metric: Business observation or monetary value.
+  risk_model: Restricted model input, score or recommendation.
   PII: Raw synthetic names or e-mails; restricted, never profiled or sampled.
   raw: Unprocessed source data (MinIO prefix, source table, topic or Bronze payload).
   quarantine: Rejected records with reason codes, kept for audit (never dropped silently).
@@ -31,11 +35,37 @@ glossary:
     Return: A returned order line with its refund, keyed by (channel, return_id, return_line_no).
     Channel: One of walmart, amazon, tiktok_shop, shopee, lazada.
     Net amount: Gross minus discount, DECIMAL(18,2) in the original currency (no FX conversion).
+    Return risk: Order-time probability of an observed return within fourteen days.
     Return label: is_returned within the horizon; NULL while immature (right-censored).
     Late event: An event behind the watermark; accepted within the allowed lateness, else sent to the late branch.
     Change event: A Debezium create/update/delete event ordered by source LSN.
 
 rules:
+- match: '(iceberg:gold|postgres:sources\.warehouse)\.(candidate_)?pred_order_return_risk'
+  tags: [gold]
+  domain: returns
+  terms: [Return risk]
+  description: Order-time return probability and state at scoring cutoff. Only OPEN enters the queue.
+- match: 'postgres:sources\.warehouse\.(candidate_)?risk_customer_latest'
+  tags: [gold]
+  domain: returns
+  terms: [Return risk]
+  description: Day-close customer aggregates for next-day simulations.
+- match: 'postgres:sources\.warehouse\.(candidate_)?risk_product_latest'
+  tags: [gold]
+  domain: returns
+  terms: [Return risk]
+  description: Day-close product aggregates for next-day simulations.
+- match: 'postgres:sources\.warehouse\.(candidate_)?risk_order_features'
+  tags: [gold]
+  domain: returns
+  terms: [Return risk]
+  description: Approved order-time vector and raw score contributions for historical replay.
+- match: 'postgres:sources\.warehouse\.(candidate_)?risk_export_state'
+  tags: [gold]
+  domain: returns
+  terms: [Return risk]
+  description: Committed serving pin, model provenance and per-currency reconciliation.
 # --- PII: every object that holds raw names or e-mails (docs/data-model.md, ADR-0016) ---
 - match: 'postgres:sources\.walmart\.customers'
   tags: [PII, raw]
@@ -211,3 +241,72 @@ columns:
   'iceberg:gold\.lbl_order_return':
     is_returned: 1 if returned within horizon_days, NULL while immature.
     is_mature: True once order_ts + horizon_days is before the as-of cutoff.
+  '(iceberg:gold|postgres:sources\.warehouse)\.(candidate_)?pred_order_return_risk':
+    prediction_key: "risk_key - SHA-256 of the canonical order, run, scoring day, model and feature policy tuple."
+    _dataset_run_id: "risk_audit - Identifier of the isolated generator dataset."
+    _scoring_publication_id: "risk_audit - Content digest of the model and pinned scoring inputs."
+    scoring_as_of_date: "risk_audit - Last UTC day included when observing return events."
+    feature_as_of_date: "risk_audit - UTC calendar day immediately before the order."
+    order_key: "risk_key - Internal surrogate joining the prediction to the order fact."
+    channel_key: "risk_key - Surrogate identifying the sales channel within the dataset."
+    customer_key: "risk_key - Pseudonymous customer reference for point-in-time lookups."
+    channel: "risk_metric - Sales channel of the source order or entity."
+    order_id: "risk_key - Source order identifier, unique within a dataset and channel."
+    order_ts: "risk_metric - UTC placement time used for the 14-day horizon."
+    order_date_key: "risk_metric - Order placement date in UTC as YYYYMMDD."
+    horizon_days: "risk_audit - Return observation horizon measured from placement."
+    is_mature: "risk_metric - True when the full horizon ended before cutoff, independent of early returns."
+    operational_state: "risk_metric - Observed queue eligibility at cutoff. Only OPEN can be ranked."
+    currency: "risk_metric - Original settlement currency. Aggregate USD and VND separately."
+    net_amount: "risk_metric - Order amount after discounts and before observed refunds."
+    risk_score: "risk_model - Order-time probability of a return in the horizon, rounded to four decimals."
+    risk_tier: "risk_model - Risk band from the frozen decision policy."
+    expected_refund_amount: "risk_model - Original probability times net amount, rounded once per order."
+    top_reason_1: "risk_model - Positive raw margin driver ranked 1, absent when unavailable."
+    top_reason_2: "risk_model - Positive raw margin driver ranked 2, absent when unavailable."
+    top_reason_3: "risk_model - Positive raw margin driver ranked 3, absent when unavailable."
+    recommended_action: "risk_model - Review suggestion at order time, without a causal guarantee."
+    _model_name: "risk_audit - MLflow registered model used by the scorer."
+    _model_version: "risk_audit - Pinned registry version, independent of subsequent alias changes."
+    _mlflow_run_id: "risk_audit - MLflow training run containing the verified model artifact."
+    _gold_publication_id: "risk_audit - Digest of the scoring Gold publication archive."
+    _dp3_publication_id: "risk_audit - Digest of the scoring feature publication archive."
+    _feature_policy_version: "risk_audit - Version of the point-in-time feature schema."
+    _decision_policy_version: "risk_audit - Version of frozen thresholds and review recommendations."
+    _feature_hash: "risk_audit - Digest of canonical approved feature values."
+    _record_hash: "risk_audit - Content digest checked across Iceberg and PostgreSQL."
+    _policy_version: "risk_audit - Scoring policy governing order-time risk and rounding."
+  'postgres:sources\.warehouse\.(candidate_)?risk_customer_latest':
+    _dataset_run_id: "risk_audit - Identifier of the isolated generator dataset."
+    _scoring_publication_id: "risk_audit - Content digest of the model and pinned scoring inputs."
+    as_of_date: "risk_audit - Last closed UTC day supplying history for the next day."
+    channel: "risk_metric - Sales channel of the source order or entity."
+    customer_id: "risk_key - Source customer identifier scoped to a channel and run."
+    _feature_policy_version: "risk_audit - Version of the point-in-time feature schema."
+    _feature_hash: "risk_audit - Digest of canonical approved feature values."
+    features: "risk_model - Approved numeric and categorical inputs without names, emails or labels."
+  'postgres:sources\.warehouse\.(candidate_)?risk_product_latest':
+    _dataset_run_id: "risk_audit - Identifier of the isolated generator dataset."
+    _scoring_publication_id: "risk_audit - Content digest of the model and pinned scoring inputs."
+    as_of_date: "risk_audit - Last closed UTC day supplying history for the next day."
+    channel: "risk_metric - Sales channel of the source order or entity."
+    product_id: "risk_key - Source product identifier scoped to a channel and run."
+    _feature_policy_version: "risk_audit - Version of the point-in-time feature schema."
+    _feature_hash: "risk_audit - Digest of canonical approved feature values."
+    features: "risk_model - Approved numeric and categorical inputs without names, emails or labels."
+  'postgres:sources\.warehouse\.(candidate_)?risk_order_features':
+    prediction_key: "risk_key - SHA-256 of the canonical order, run, scoring day, model and feature policy tuple."
+    features: "risk_model - Approved numeric and categorical inputs without names, emails or labels."
+    contributions: "risk_model - Unrounded probability and positive margin contributions for replay."
+  'postgres:sources\.warehouse\.(candidate_)?risk_export_state':
+    _dataset_run_id: "risk_audit - Identifier of the isolated generator dataset."
+    _scoring_publication_id: "risk_audit - Content digest of the model and pinned scoring inputs."
+    scoring_as_of_date: "risk_audit - Last UTC day included when observing return events."
+    _gold_publication_id: "risk_audit - Digest of the scoring Gold publication archive."
+    _dp3_publication_id: "risk_audit - Digest of the scoring feature publication archive."
+    _model_name: "risk_audit - MLflow registered model used by the scorer."
+    _model_version: "risk_audit - Pinned registry version, independent of subsequent alias changes."
+    _mlflow_run_id: "risk_audit - MLflow training run containing the verified model artifact."
+    prediction_snapshot: "risk_audit - Iceberg snapshot containing the committed predictions for this scope."
+    artifact_sha256: "risk_audit - Digest of the verified model bundle."
+    ledger: "risk_audit - Model pins, input snapshots and reconciliation evidence for this run."

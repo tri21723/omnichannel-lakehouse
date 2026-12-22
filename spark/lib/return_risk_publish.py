@@ -164,6 +164,23 @@ def run(spark, args, inputs, layers, root: Path, *, fail_after=None):
             previous=prior[PUB] if prior else None,
         )
         save_state(attempt, saved)
+    if getattr(args, "preflight", False):
+        import os
+
+        from spark.jobs.risk_inputs import sha
+
+        model = pins["model"]
+        check(
+            not ACTIVE
+            and model["name"] == os.environ["RISK_MODEL_NAME"]
+            and model["version"] == args.model_version
+            and sha(folder / "bundle.json") == model["sha256"],
+            "Model pin mismatch",
+        )
+        if current:
+            check(prior[PUB] == digest(pins), "Stale warehouse model")
+        event("dp5_preflight", publication_id=digest(pins))
+        return pins
     if not current:
         fault("prepared")
     pid = digest(pins)

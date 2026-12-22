@@ -162,7 +162,17 @@ def apply(
             )
         paths = {path.rsplit(".", 1)[-1]: path for path in fields.get(urn, [])}
         columns = [
-            s.EditableSchemaFieldInfoClass(fieldPath=paths[col], description=text)
+            s.EditableSchemaFieldInfoClass(
+                fieldPath=paths[col],
+                description=text,
+                globalTags=(
+                    s.GlobalTagsClass(
+                        tags=[s.TagAssociationClass(tag="urn:li:tag:" + text.split(" - ")[0])]
+                    )
+                    if text.startswith("risk_")
+                    else None
+                ),
+            )
             for col, text in item["columns"].items()
             if col in paths
         ]
@@ -227,7 +237,8 @@ def drift(metadata: dict[str, Any], planned: dict[str, Any], urns: list[str], gr
         }
         diff = [field for field, value in expected.items() if have[field] != value]
         known = {c: text for c, text in want["columns"].items() if c in have["columns"]}
-        if any(have["columns"][c] != text for c, text in known.items()):
+        required = {c for c, text in want["columns"].items() if text.startswith("risk_")}
+        if required - known.keys() or any(have["columns"][c] != text for c, text in known.items()):
             diff.append("columns")
         if diff:
             problems.append(f"{key(urn)}: {','.join(diff)}")

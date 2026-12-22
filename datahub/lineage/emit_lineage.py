@@ -14,7 +14,7 @@ import json
 import os
 from pathlib import Path
 
-from lineage import model
+from lineage import model, risk
 
 AUDIT_ACTOR = "urn:li:corpuser:datahub"
 AUDIT_TIME = 0  # deterministic; the ledgers, not DataHub, carry run timestamps
@@ -25,7 +25,15 @@ def load(runtime: Path) -> model.Lineage:
         return json.loads((runtime / path).read_text())
 
     records = [json.loads(p.read_text()) for p in sorted((runtime / "bronze").glob("*.json"))]
-    return model.build(
+    published = risk.publications(runtime)
+    if (
+        not records
+        and not published
+        and not any(runtime.glob("*/publication/ledger.json"))
+        and not (runtime / "warehouse/export/ledger.json").exists()
+    ):
+        return {}
+    base = model.build(
         records,
         read("silver/publication/ledger.json"),
         read("gold/publication/ledger.json"),
@@ -33,6 +41,7 @@ def load(runtime: Path) -> model.Lineage:
         read("warehouse/export/ledger.json"),
         cdc_ran=(runtime / "checkpoints/dp1_cdc").is_dir(),
     )
+    return model.merge(base, *(model.risk_edges(prefix) for prefix in published))
 
 
 def digest(edges: model.Lineage) -> str:

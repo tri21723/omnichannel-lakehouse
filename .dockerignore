@@ -40,3 +40,4 @@ ml/**/__pycache__/
 !app/
 !app/**
 app/**/__pycache__/
+!docker/images/Dockerfile.airflow-risk

@@ -767,3 +767,28 @@ check-active-trino:
 	$(PYTHON) docker/query/risk_parity.py --active --url $(TRINO_URL) --run-id $(RISK_RUN_ID) --day $(RISK_DATE) --version $(RISK_VERSION)
 app-start-spark:
 	$(BATCH) up -d --no-deps --wait spark-master spark-worker1 spark-worker2
+
+.PHONY: pull-gov m5-pause-demo m5-pause-orch m5-pause-gov
+pull-gov: env-gov
+	$(GOV) pull kafka datahub-opensearch datahub-gms datahub-frontend datahub-system-update
+m5-pause-demo:
+	$(APP) stop risk-app
+	$(QUERY) stop trino
+	$(ML_STACK) stop mlflow
+m5-pause-orch:
+	$(ORCH) stop airflow spark-master spark-worker1 spark-worker2
+m5-pause-gov:
+	$(GOV) stop datahub-frontend datahub-gms datahub-opensearch kafka
+
+.PHONY: build-risk-orch up-risk-orch test-risk-dag
+build-risk-orch: build-dp5
+	@docker image inspect omnichannel/airflow:3.3.2-spark3.5.5 >/dev/null 2>&1 || $(MAKE) build-orch
+	docker build -t omnichannel/airflow:risk-v1 -f docker/images/Dockerfile.airflow-risk .
+up-risk-orch: build-risk-orch
+	AIRFLOW_IMAGE=omnichannel/airflow:risk-v1 $(MAKE) up-orch
+test-risk-dag:
+	$(AIRFLOW_EXEC) airflow dags test dp5_return_risk $(RISK_DATE)
+
+.PHONY: check-risk-lineage
+check-risk-lineage: ## Validate completed DP5 and training pins without starting DataHub
+	$(BATCH) run --rm --no-deps -v "$(CURDIR)/datahub:/app/datahub:ro" -w /app/datahub --entrypoint python spark-submit -m lineage.emit_lineage --dry-run

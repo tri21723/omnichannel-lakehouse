@@ -50,6 +50,7 @@ def main():
     parser.add_argument("--model-version", required=True)
     parser.add_argument("--model-alias", default="candidate")
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--preflight", action="store_true")
     group.add_argument("--verify", action="store_true")
     group.add_argument("--test-recovery", action="store_true")
     group.add_argument("--fail-after", choices=BOUNDARIES)

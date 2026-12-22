@@ -14,7 +14,7 @@ from typing import Any
 from omnichannel.common import JOBS_DIR
 
 FLAGS_WITH_VALUES = ("--channel", "--source", "--mode")
-BOOLEAN_FLAGS = ("--verify",)  # read-only verification (exported as "true")
+BOOLEAN_FLAGS = ("--verify", "--preflight")  # read-only verification (exported as "true")
 
 
 def spark_job(bash_command: str) -> dict[str, Any] | None:

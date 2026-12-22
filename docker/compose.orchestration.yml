@@ -17,6 +17,12 @@ x-airflow-env: &airflow-env
   AIRFLOW__LOGGING__LOGGING_LEVEL: INFO
   AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-}
   # Same job environment as the spark-submit service; this container is the driver.
+  RISK_MODEL_NAME: ${RISK_MODEL_NAME:-omnichannel_return_risk}
+  RISK_MODEL_ALIAS: ${RISK_MODEL_ALIAS:-champion}
+  RISK_SCORING_ROOT: ${RISK_SCORING_ROOT:-/runtime/ml/scoring}
+  RISK_CACHE: /cache
+  RISK_REPORT_ROOT: /reports
+  MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
   SPARK_MASTER_URL: spark://spark-master:7077
   SPARK_DRIVER_HOST: airflow
   SPARK_SHUFFLE_PARTITIONS: ${SPARK_SHUFFLE_PARTITIONS}
@@ -84,6 +90,7 @@ services:
     - lakehouse-config:/runtime
     - bronze-staging:/staging
     - airflow-logs:/opt/airflow/logs
+    - risk-reports:/reports:ro
     - ../airflow/dags:/opt/airflow/dags:ro
     - ../airflow/plugins:/opt/airflow/plugins:ro
     - ../airflow/tests:/opt/airflow/tests:ro
@@ -107,4 +114,5 @@ services:
       start_period: 60s
     restart: unless-stopped
 volumes:
+  risk-reports: {}
   airflow-logs: {}
