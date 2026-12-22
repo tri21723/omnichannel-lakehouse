@@ -278,7 +278,7 @@ Mỗi bước có test, tài liệu, `make lint`, `make test` và commit Convent
 
 ### M3 · Batch scoring và dữ liệu phục vụ
 
-- [ ] Triển khai §5.3–5.4. Chạy hai lần, đổi alias giữa lần chạy, thử crash tại mỗi ranh giới commit, kiểm tra hai catalog Trino, kiểm tra queue chỉ chứa OPEN.
+- [x] [DP5 và kết quả kiểm tra M3](benchmarks/return-risk-scoring.md). Replay full và incremental, xóa alias thử nghiệm khi đã pin, thử lỗi ở năm mốc, đối chiếu hai catalog Trino và queue OPEN. [ADR-0022](adr/0022-risk-candidate.md) tách bảng và ledger candidate cho tới khi đạt parity M4.
 
 ### M4 · Ứng dụng
 

@@ -19,7 +19,7 @@ env: ## Generate local credentials; preserve an existing .env
 lint: ## Check Python, YAML and SQL
 	$(BIN)/ruff check .
 	$(BIN)/black --check .
-	$(BIN)/yamllint docker/compose.ml.yml ml/contracts/features.yaml generators/fixtures/ml.yaml docker/compose.ml-bronze-test.yml
+	$(BIN)/yamllint docker/compose.dp5.yml docker/compose.ml.yml ml/contracts/features.yaml generators/fixtures/ml.yaml docker/compose.ml-bronze-test.yml
 	$(BIN)/yamllint .github .pre-commit-config.yaml .yamllint.yml generators/config.yaml generators/stream.yaml generators/fixtures/stream-small.yaml generators/fixtures/stream-bench.yaml generators/cdc.yaml docker/compose.core.yml docker/compose.batch.yml docker/compose.bronze-test.yml docker/compose.orchestration.yml docker/compose.query.yml docker/compose.stream.yml docker/compose.cdc.yml docker/compose.governance.yml
 	for script in docker/ml/*.sh docker/core/*.sh docker/batch/*.sh; do sh -n "$$script" || exit; done
 	for script in docker/stream/*.sh docker/cdc/*.sh docker/governance/*.sh; do bash -n "$$script" || exit; done
@@ -691,3 +691,24 @@ report-ml: ## Read the versioned report offline via the trainer volume
 .PHONY: test-ml-rollback
 test-ml-rollback: ## Inject a registry readback failure on a disposable probe alias
 	$(ML_TRAINER) ml.rollback_probe
+
+DP5_STACK = $(BATCH) -f docker/compose.dp5.yml
+RISK_RUN_ID ?= a357ac39beb97a574d58
+RISK_DATE ?= 2026-04-30
+RISK_VERSION ?= 1
+RISK_MODE ?= incremental
+DP5_DRIVER = $(DP5_STACK) run --rm --no-deps --name omnichannel-spark-driver spark-submit $(DRIVER_LOCK) /opt/spark/bin/spark-submit /app/spark/jobs/dp5_return_risk/main.py
+DP5_ARGS = --run-id $(RISK_RUN_ID) --run-date $(RISK_DATE) --mode $(RISK_MODE) --model-version $(RISK_VERSION)
+.PHONY: build-dp5 score-return-risk verify-return-risk test-risk-recovery check-risk-trino
+build-dp5: env-ml
+	@docker image inspect omnichannel/spark:3.5.5-iceberg1.9.2 >/dev/null 2>&1 || $(MAKE) build-batch
+	@docker image inspect omnichannel/return-risk:ml-v1 >/dev/null 2>&1 || $(MAKE) build-ml
+	$(DP5_STACK) build spark-submit
+score-return-risk: build-dp5
+	$(DP5_DRIVER) $(DP5_ARGS) $(RISK_ARGS)
+verify-return-risk:
+	$(DP5_DRIVER) $(DP5_ARGS) --verify
+test-risk-recovery: build-dp5
+	$(DP5_DRIVER) $(DP5_ARGS) --test-recovery
+check-risk-trino:
+	$(PYTHON) docker/query/risk_parity.py --url $(TRINO_URL) --run-id $(RISK_RUN_ID) --day $(RISK_DATE) --version $(RISK_VERSION)

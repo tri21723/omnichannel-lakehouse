@@ -175,6 +175,19 @@ Xem [kết quả E0–E5](docs/benchmarks/return-risk-ablation.md) và
 M2 chỉ đặt alias `candidate`. Dùng `make report-ml MODEL_VERSION=1` để xem lại
 thí nghiệm cũ mà không huấn luyện lại.
 
+M3 chấm điểm trên fixture M1B bằng candidate v1. Dùng các bảng
+`candidate_*` riêng cho đến khi M4 kiểm tra được điểm và vector qua API.
+
+```sh
+make up-batch up-ml
+make test-risk-recovery      # chạy trước lần ghi đầu để thử các điểm gián đoạn
+make score-return-risk       # chạy lại cùng run, ngày và phiên bản
+make verify-return-risk
+make up-query check-risk-trino
+```
+
+Xem [quy trình DP5](docs/runbook.md#dp5) và [quyết định tách dữ liệu M3](docs/adr/0022-risk-candidate.md).
+
 `make down` dừng mọi dịch vụ và **giữ volume**. Credential nằm trong `.env`; các lệnh smoke/verify
 chạy tuần tự (không chạy song song nhiều Spark driver).
 

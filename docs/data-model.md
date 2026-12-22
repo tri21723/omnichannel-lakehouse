@@ -215,3 +215,24 @@ tables because DP4 replaces its rows independently.
    If verification fails leave DP5 disabled and retain all objects for reconciliation.
 4. Run `make test-risk-ddl` and `make test-risk-iceberg` for isolated migration checks.
    They do not connect to the local stack. Live Lakekeeper and Trino parity is an M3 check.
+
+### DP5 · Phạm vi thử nghiệm M3
+
+[ADR-0022](adr/0022-risk-candidate.md) áp dụng DDL M0 cho
+`lh.gold.candidate_pred_order_return_risk` và năm bảng trong `sources.warehouse`
+với tiền tố `candidate_`. Tên cột, khóa, kiểu số và partition giữ nguyên.
+Index hàng đợi có tên `candidate_risk_queue_idx`. Migration cộng thêm chạy
+trong `make score-return-risk`. Bảng chính thức giữ nguyên tới M4.
+
+Một run có tối đa một publication trong `candidate_risk_export_state`.
+Đọc dự đoán theo cả `_dataset_run_id` và `_scoring_publication_id`, ghép
+`candidate_risk_order_features` bằng `prediction_key`. So pin DP4 trong
+`ledger.pins.dp4` với SHA-256 của JSON chuẩn hóa cho đúng run trong
+`warehouse.export_state.ledger.runs` trước khi sử dụng. Pin huấn luyện nằm
+ở `pins.model.training`, pin chấm điểm ở `pins.snapshots`.
+
+`features` của từng đơn là vector đã xử lý tại D−1 kết hợp thông tin khi đặt.
+`contributions.probability` giữ xác suất gốc dạng chuỗi cho parity ở M4.
+Hai bảng `candidate_risk_customer_latest` và `candidate_risk_product_latest`
+giữ lịch sử cuối ngày chấm điểm, có thể chứa JSON null. Lọc
+`operational_state = 'OPEN'` trước khi xếp hạng và cộng giá trị theo currency.

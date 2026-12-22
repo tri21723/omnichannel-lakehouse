@@ -712,3 +712,44 @@ server peak after the restart and model verification was about 414 MiB.
 
 The image uses `docker/ml/requirements.lock` with hashes for Linux amd64 wheels.
 Use `make lock-ml` only for a reviewed refresh, then rebuild and repeat runtime checks.
+
+<a id="dp5"></a>
+## M3 · Chấm điểm và phục hồi DP5
+
+Cần fixture M1B đã kiểm tra, DP4 export đúng ngày 2026-04-30 UTC và candidate
+M2 có báo cáo cục bộ. Dùng WSL ở thư mục gốc. Không bật Airflow hoặc DataHub.
+
+```sh
+make up-batch up-ml
+make test-risk-recovery
+make score-return-risk RISK_MODE=full
+make score-return-risk
+make verify-return-risk
+make up-query check-risk-trino
+```
+
+Mặc định `RISK_RUN_ID=a357ac39beb97a574d58`, `RISK_DATE=2026-04-30`,
+`RISK_VERSION=1`. Khi thay đổi phải truyền cùng bộ tham số cho từng lệnh.
+`make build-dp5` tạo driver riêng. Nếu đã thay đổi khóa dependency, build lại
+image ML và Spark tương ứng trước khi build DP5.
+
+- Chạy `test-risk-recovery` trước lần ghi đầu trên scope mới. Job tạo alias
+  MLflow tạm, xóa sau PREPARED, gây lỗi có chủ đích trong driver rồi chạy lại.
+  Kiểm tra năm event `dp5_fault` và `dp5_replay_verified`. Khi đã hoàn tất,
+  chạy test lại chỉ kiểm tra replay. Để dừng hẳn driver ở một mốc, ví dụ dùng
+  `make score-return-risk RISK_ARGS=--fail-after=before_warehouse_commit`
+  trên scope mới, sau đó chạy lại không truyền RISK_ARGS.
+- Chế độ incremental kiểm tra publication hiện tại hoặc tiếp tục attempt.
+  Chế độ full tính lại cả cửa sổ từ snapshot và bundle đã lưu cho publication
+  hiện tại. Cả hai từ chối ghi đè khi nội dung khác dưới cùng khóa.
+- `verify-return-risk` đọc hai storage và có thể phục hồi ledger cục bộ từ
+  PostgreSQL. Xem `/runtime/ml/scoring/candidate/ledger.json`, archive
+  `publication-*.json` và `attempts/<hash>/attempt.json` trong volume Spark.
+  Giữ cả bundle và các snapshot gốc. Khi thiếu bản cache, khôi phục từ bản
+  sao có SHA-256 đã pin trước khi chạy full. Không tự sửa ledger.
+- Nếu DP4 lệch ngày hoặc Gold, đối chiếu run và ngày export với M1B. Không
+  chạy lại DP4 với ngày mặc định lấy từ sự kiện hoàn cuối cùng.
+- Khi xử lý dữ liệu thiếu, giữ JSON null trong lịch sử simulator. Không đưa
+  NaN vào JSON. Ghép item theo cả thời điểm và khóa đơn để tránh hai cột
+  order_ts trùng tên. Trong Trino dùng ON tường minh khi lấy p.* để giữ
+  hai cột định danh chung của publication.

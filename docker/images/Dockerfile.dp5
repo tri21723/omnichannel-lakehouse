@@ -1,0 +1,9 @@
+FROM omnichannel/return-risk:ml-v1 AS inference
+FROM omnichannel/spark:3.5.5-iceberg1.9.2
+# Only the inference subprocess adds this directory to sys.path.
+COPY --from=inference /usr/local/lib/python3.11/site-packages /opt/risk-python
+COPY --from=inference /usr/lib/x86_64-linux-gnu/libgomp.so.1* /usr/lib/x86_64-linux-gnu/
+ENV RISK_PYTHONPATH=/opt/risk-python:/app
+COPY ml /app/ml
+COPY spark /app/spark
+COPY sql /app/sql

@@ -1,0 +1,15 @@
+services:
+  spark-submit:
+    image: omnichannel/return-risk:dp5-v1
+    build:
+      context: ..
+      dockerfile: docker/images/Dockerfile.dp5
+    environment:
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI}
+      RISK_MODEL_NAME: ${RISK_MODEL_NAME}
+      RISK_SCORING_ROOT: ${RISK_SCORING_ROOT}
+      RISK_REPORT_ROOT: /reports
+    volumes:
+      - risk-reports:/reports:ro
+volumes:
+  risk-reports: {}
