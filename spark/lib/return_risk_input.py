@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import date, timedelta
@@ -91,9 +92,43 @@ def source_pins(run: str, day: str, gold: dict, dp3: dict, db: dict) -> dict:
     )
 
 
-def preflight(spark, args):
+def replay_sources(root: Path, args, meta: dict) -> dict:
+    """Unrelated backfills may advance global heads. Never change a prepared attempt."""
+    key = digest([args.run_id, args.run_date, args.model_version])
+    attempt = root / "attempts" / key / "attempt.json"
+    record = None
+    if attempt.exists():
+        record = json.loads(attempt.read_text())
+    else:
+        for path in (root / "ledger.json", root / "candidate" / "ledger.json"):
+            if path.exists():
+                current = json.loads(path.read_text())["runs"].get(args.run_id)
+                if (
+                    current
+                    and current["pins"]["day"] == args.run_date
+                    and current["pins"]["model"]["version"] == args.model_version
+                ):
+                    record = current
+                    break
+    if record is None:
+        return {name: ledger(name) for name in ("gold", "dp3")}
+    pins = record["pins"]
+    check(
+        digest(pins) == record["publication_id"]
+        and pins["run"] == args.run_id
+        and pins["day"] == args.run_date
+        and pins["model"]["version"] == args.model_version
+        and pins["dp4"] == digest(meta)
+        and pins["gold"] == meta["gold_publication_id"]
+        and all(re.fullmatch("[0-9a-f]{64}", pins[k]) for k in ("gold", "dp3")),
+        "DP4 or scoring pins changed",
+    )
+    return {name: ledger(name, pins[name]) for name in ("gold", "dp3")}
+
+
+def preflight(spark, args, root: Path):
     db, _ = load_warehouse_ledger(spark=spark)
-    layers = {"gold": ledger("gold"), "dp3": ledger("dp3")}
+    layers = replay_sources(root, args, db["runs"][args.run_id])
     pins = source_pins(args.run_id, args.run_date, **layers, db=db)
     verify_warehouse_ledger(spark, db, target_run_id=args.run_id)
     return pins, layers

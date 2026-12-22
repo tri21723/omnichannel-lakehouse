@@ -64,7 +64,7 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     spark = get_spark(app_name="dp5_return_risk")
     try:
-        inputs, layers = preflight(spark, args)
+        inputs, layers = preflight(spark, args, root)
         if ACTIVE:
             source = stage(root, args, inputs)
         migrate(spark, args.verify)

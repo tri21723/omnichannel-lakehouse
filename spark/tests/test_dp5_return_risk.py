@@ -178,3 +178,33 @@ def test_restart_with_removed_alias_and_missing_ledger(tmp_path, monkeypatch):
     assert events == ["resolve", "merge", "commit"]
     with pytest.raises(ValueError, match="Conflicting attempt"):
         dp5.run(None, args, dict(inputs, dp4="changed"), {}, tmp_path)
+
+
+@pytest.mark.parametrize("prepared", [False, True])
+def test_replay_after_other_run_backfill(tmp_path, monkeypatch, prepared):
+    from types import SimpleNamespace
+
+    from spark.lib import return_risk_input as inputs
+
+    args = SimpleNamespace(run_id="ml", run_date="2026-04-30", model_version="1")
+    meta = dict(gold_publication_id="a" * 64)
+    pins = dict(
+        run="ml",
+        day=args.run_date,
+        model=dict(version="1"),
+        gold="a" * 64,
+        dp3="b" * 64,
+        dp4=digest(meta),
+    )
+    record = dict(publication_id=digest(pins), pins=pins)
+    monkeypatch.setattr(inputs, "ledger", lambda layer, pin=None: pin or "advanced")
+    assert inputs.replay_sources(tmp_path, args, meta)["gold"] == "advanced"
+    if prepared:
+        folder = tmp_path / "attempts" / digest(["ml", args.run_date, "1"])
+        folder.mkdir(parents=True)
+        (folder / "attempt.json").write_text(json.dumps(record))
+    else:
+        mirror(tmp_path, record)
+    assert inputs.replay_sources(tmp_path, args, meta) == dict(gold=pins["gold"], dp3=pins["dp3"])
+    with pytest.raises(ValueError, match="DP4"):
+        inputs.replay_sources(tmp_path, args, dict(meta, updated_at="changed"))
