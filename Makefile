@@ -799,3 +799,9 @@ test-risk-dag:
 .PHONY: check-risk-lineage
 check-risk-lineage: ## Validate completed DP5 and training pins without starting DataHub
 	$(BATCH) run --rm --no-deps -v "$(CURDIR)/datahub:/app/datahub:ro" -w /app/datahub --entrypoint python spark-submit -m lineage.emit_lineage --dry-run
+
+.PHONY: m5-pause-stream m5-pause-cdc
+m5-pause-stream: ## Stop the stream cluster after draining both jobs, keep Kafka for CDC
+	$(STREAM) stop flink-taskmanager flink-jobmanager kafka-ui
+m5-pause-cdc: ## Stop Connect after CDC verification, keep Kafka for governance
+	$(CDC) stop kafka-connect

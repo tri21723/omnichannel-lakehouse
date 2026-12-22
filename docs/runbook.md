@@ -786,6 +786,10 @@ make up-query check-active-trino
   projection, feature policy và digest. Không sửa file parity thủ công.
   `release-app` tự chạy lại verify candidate, ghi active, promote rồi
   khởi động ứng dụng active. Nếu gián đoạn, xem [ADR-0023](adr/0023-risk-serving.md).
+- Khi Trino vừa khởi động, healthcheck có thể đạt trước khi truy vấn
+  snapshot đầu tiên hoàn tất trong 5 giây. Nếu inspector trả 503, chạy
+  `make check-active-trino` trước `make smoke-app`. Nếu parity lỗi, kiểm tra
+  catalog, Lakekeeper và MinIO trước khi chạy lại.
 - Khi Trino tắt, snapshot inspector báo chưa sẵn sàng. MLflow có thể tắt
   sau phát hành. Nếu thiếu cache, dùng `make prepare-app up-app` với
   đúng artifact và runtime M3. Trường hợp không có bundle phù hợp, các
@@ -812,3 +816,87 @@ một currency. Nhấn mã đơn để xem lý do và mở mô phỏng.
 và tùy chọn qty 1–999, discount dạng tỷ lệ 0–1, next_day boolean. Bỏ qua
 các tùy chọn để tái hiện điểm cũ. Đặt next_day=true để thử đơn mới sau ngày
 chốt. Giá trị trên giao diện dùng phần trăm và được đổi thành tỷ lệ trước khi gửi.
+
+<a id="m5"></a>
+## M5 · Điều phối và governance
+
+Dùng WSL từ thư mục gốc. Airflow và DataHub dùng image lớn. Dựng lần lượt
+và kiểm tra dung lượng đĩa của Docker Desktop trước khi chạy. Nếu Make
+render sai bind mount như `/airflow` hoặc Python báo mất thư mục hiện tại,
+mở shell WSL mới, vào lại thư mục repo bằng đường dẫn tuyệt đối rồi chạy lại.
+Kiểm tra bằng `make -n test-dags`. Đợi Docker giải nén xong trước khi chạy
+DagBag nếu gặp timeout import trên máy bận.
+
+### Chạy DAG độc lập
+
+Trên máy đã hoàn tất M3, dùng đúng ngày và run ML. Image điều phối riêng
+tái sử dụng Airflow 3.3.2, Spark và gói inference DP5 đã pin. Image thường
+vẫn chạy các DAG Phase 0–9. Không bật DataHub trong bước này.
+
+```sh
+make m5-pause-demo
+make env-orch build-orch test-dags
+make up-risk-orch
+make test-risk-dag RISK_DATE=2026-04-30
+make check-risk-lineage
+```
+
+Có thể trigger thủ công DAG `dp5_return_risk` ở [Airflow](http://127.0.0.1:8081)
+với logical date 2026-04-30 UTC, dataset_run_id `a357ac39beb97a574d58`,
+model_version chuỗi `1`. Nếu chưa có attempt, cần MLflow và báo cáo model
+đã đăng ký. Khi chạy lại bằng bundle đã pin, không cần đọc alias.
+
+- `risk_preflight` kiểm tra DP4, Gold, DP3 D−1, model và digest. Ghi pin
+  trước khi score. `risk_score` chạy full trên candidate và kiểm tra lại
+  cả cửa sổ khi replay. `risk_verify` đọc lại hai storage.
+- Mỗi task lấy pool spark_driver và khóa /runtime/locks/spark-driver.lock.
+  DAG không chạy theo riêng asset warehouse vì chưa có tín hiệu phê duyệt
+  model và đủ lịch sử DP3. Không tự promote champion. Dùng luồng M4 để
+  phát hành. Không chạy `make e2e` đồng thời với DAG này.
+- `make e2e` giữ nguyên ba lượt backfill controller trên fixture 5f552019ee41c24af95f.
+  Với môi trường trắng, chạy regression **trước** khi chuẩn bị fixture ML.
+  Nếu client hết 7.200 giây ở lượt ingest đầu, kiểm tra backfill trong Airflow.
+  Khi DAG vẫn chạy, dùng `make resume-e2e BACKFILL_ID=1` với đúng ID đã in
+  ở event `e2e_backfill_created`. Lệnh đối chiếu DAG, run, ngày và chế độ
+  ingest, theo dõi tiếp rồi chạy hai replay như cũ, tối đa 5 giờ mỗi lượt.
+  Thời gian ingest báo từ lúc nối lại, danh sách ledger thay đổi của riêng
+  lượt này là null do không còn baseline. Không dùng để tiếp tục giữa replay.
+  Nếu ledger chung đổi, đối chiếu archive và kiểm tra pin trước khi replay DP5.
+
+### Kiểm tra DataHub
+
+```sh
+make m5-pause-orch
+make env-gov build-gov up-gov
+make gov-refresh gov-assert gov-idempotency
+make m5-pause-gov
+make up-core up-app
+```
+
+Nếu chưa từng chạy streaming và CDC, dùng `G1_ARGS=--optional-chains`
+như workflow governance trên máy trắng. Tùy chọn chỉ miễn kiểm tra các
+chuỗi streaming và CDC chưa tồn tại. Các publication DP5 vẫn được kiểm tra.
+Mở [DataHub](http://127.0.0.1:9002), tìm bảng prediction và job
+train_evaluate. Kiểm tra model_version, mlflow_run, snapshots trong thuộc
+tính job. Nếu G1 báo sai archive hoặc hash, kiểm tra lại M3/M4 và phục hồi
+ledger từ bản đã commit. Không xóa ledger để bỏ qua kiểm tra.
+
+Để kiểm chứng đầy đủ khi máy chưa có hai chuỗi này, làm theo Phase 7 và 8.
+Dùng fixture streaming nhỏ trên môi trường chưa có run đó. Không publish
+lại một run đã đóng. Sau `make stream-acceptance`, dùng `make m5-pause-stream`,
+bật batch và chạy `make bronze-stream` với ID và ngày của fixture. Với
+Debezium, kiểm tra batch guard, chờ snapshot ban đầu, chạy
+`make bronze-cdc silver-cdc verify-bronze-cdc verify-silver-cdc`, kiểm tra
+`make cdc-slot-lag` rồi `make m5-pause-cdc app-stop-spark` trước DataHub.
+Connect dừng vẫn giữ slot dbz_walmart. Bật lại `make up-cdc` để tiêu thụ
+WAL nếu tiếp tục ghi nhiều vào PostgreSQL. Xem mục CDC về giới hạn 5 GB.
+Chạy lại `make up-gov gov-refresh gov-assert gov-idempotency` không kèm tùy chọn.
+
+### Workflow thủ công
+
+`.github/workflows/mlops-app.yml` dùng workflow_dispatch, chỉ đọc repo.
+Chạy trên runner Linux x64 dùng một lần có nhãn `mlops-disposable`, Docker
+Compose, đủ dung lượng image, cổng local trống và volume sạch. Mục đích
+là diễn tập cả quy trình với model v1 tách khỏi dữ liệu máy dev. Các bước
+dùng `docker/batch/ci_run.sh` để chỉ xuất JSON được duyệt. Không upload
+log gốc, file môi trường, model hoặc dataset. Không tạo release tự động.

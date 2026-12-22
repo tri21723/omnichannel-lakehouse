@@ -4,7 +4,26 @@ Tài liệu này mô tả toàn bộ dự án ở một chỗ: mục tiêu, ki�
 nào ở từng luồng, các nguyên tắc thiết kế, cách chạy và trạng thái hiện tại. Chi tiết của từng phần
 nằm trong ADR và các tài liệu kiểm chứng được liên kết ở cuối mỗi mục.
 
-Cập nhật: **2026-11-20** (sau Phase 9, tag `v0.9-governance`).
+Cập nhật ngày **23/12/2026** cho Return Risk Guard M5.
+
+### Từ đơn hàng đến quyết định kiểm tra
+
+Sau Phase 9, dự án sử dụng Gold và Warehouse để xếp hạng đơn còn mở.
+DP3 tính lịch sử theo ngày UTC và nhãn 14 ngày. LightGBM dùng thông tin
+lúc đặt và lịch sử D−1. DP5 lưu điểm cố định cho từng đơn, cập nhật trạng
+thái theo sự kiện đã quan sát và ghi provenance của cả model lẫn dữ liệu.
+Điểm không dự báo rủi ro còn lại tính từ hôm nay.
+
+Trên fixture 120 ngày, ứng dụng phục vụ cửa sổ 6.000 đơn, trong đó
+2.646 đơn đang mở. Merchant có thể so sánh doanh thu sau hoàn, chọn
+top K để kiểm tra và thử thay đổi đơn. Dashboard phân tách USD và VND.
+Kết quả trên dữ liệu tổng hợp không chứng minh hiệu quả can thiệp thực tế.
+
+- [Kiến trúc và luồng điểm](architecture.md)
+- [Kịch bản trình diễn](return-risk-demo.md)
+- [Thí nghiệm E0–E5](benchmarks/return-risk-ablation.md)
+- [Kiểm tra ứng dụng](benchmarks/return-risk-app.md)
+- [Điều phối, DataHub và kiểm tra phát hành](runbook.md#m5)
 
 ---
 

@@ -1,6 +1,6 @@
 # Return Risk Guard & Merchant Control Tower
 
-> **Kế hoạch mở rộng từ `v0.9-governance`.** M0–M5 hướng tới bản demo local `v0.10-return-risk-app`. M6–M8 là các mốc độc lập. Cấu hình, ngưỡng chất lượng, RAM và độ trễ dưới đây là mục tiêu cần đo. Các bảng, dịch vụ và lệnh mới đều ở trạng thái đề xuất.
+> **M0–M5 đã triển khai cho demo local `v0.10-return-risk-app` trên nền `v0.9-governance`.** Xem [kết quả nghiệm thu và giới hạn](benchmarks/return-risk-release.md). Các ngưỡng bên dưới là mục tiêu thiết kế. M6–M8 là các mốc độc lập.
 
 ## Mục lục
 
@@ -291,8 +291,13 @@ Mỗi bước có test, tài liệu, `make lint`, `make test` và commit Convent
 
 ### M5 · Tích hợp và phát hành MVP
 
-- [ ] Hoàn thành §8, mở rộng DagBag và G1. Thêm workflow thủ công `.github/workflows/mlops-app.yml` với log JSON theo allowlist.
-- [ ] Cập nhật README, architecture, project overview, runbook và kịch bản demo. Chỉ gắn tag `v0.10-return-risk-app` khi đạt §11.
+- [x] Hoàn thành §8, mở rộng DagBag và G1. Thêm workflow thủ công `.github/workflows/mlops-app.yml` với log JSON theo allowlist.
+- [x] Cập nhật README, architecture, project overview, runbook và [kịch bản demo](return-risk-demo.md). Lưu [bằng chứng §11](benchmarks/return-risk-release.md) cho tag local `v0.10-return-risk-app`.
+
+Ngày 23/12/2026, kiểm chứng trên volume local M1B–M4. Client `make e2e` hết
+thời gian chờ ingest, tiếp tục đúng backfill bằng `make resume-e2e BACKFILL_ID=1`.
+Cả hai replay không đổi ledger. G1 mặc định đạt trước và sau refresh với
+streaming và CDC. Workflow từ volume trống chưa chạy trên GitHub.
 
 ### M6–M8 · Phạm vi sau MVP
 
@@ -335,18 +340,32 @@ E3/E4 chỉ chạy trong thí nghiệm, tuyệt đối không đăng ký champio
 | UI | Đơn đã hoàn sớm rời queue, phân tách tiền tệ, thiếu model/Trino vẫn đọc được kết quả đã lưu |
 | Tích hợp | DagBag, G1, Trino, hai lần replay, regression `make e2e` và smoke demo trên môi trường sạch |
 
-### 10.3. Các lệnh dự kiến
+### 10.3. Các lệnh tích hợp
+
+Máy mới dùng [workflow thủ công](../.github/workflows/mlops-app.yml) để chạy
+regression trước fixture ML. Các lệnh dưới đây dành cho lần tạo v1 với đủ
+chuỗi stream và CDC khi kiểm tra G1. Nếu đã có champion, xem
+[runbook](runbook.md#m5) để kiểm chứng mà không huấn luyện lại.
 
 ```sh
-make env-ml up-ml smoke-ml
+make env-silver env-app env-ml build-generator build-batch up-batch
 make prepare-ml-fixture
+make up-ml smoke-ml
 make test-ml dataset-ml
 make train-ml ablation-ml verify-ml-model
 make test-ml-rollback report-ml
 make score-return-risk verify-return-risk
 make up-candidate parity-app release-app
 make verify-active app-stop-spark
-make smoke-app test-app-degraded
+make up-query check-active-trino smoke-app test-app-degraded
+make m5-pause-demo
+make env-orch build-orch test-dags up-risk-orch
+make test-risk-dag check-risk-lineage
+make m5-pause-orch
+make env-gov build-gov up-gov
+make gov-refresh gov-assert gov-idempotency
+make m5-pause-gov
+make up-core app-start-ml app-start-query up-app
 ```
 
 <a id="release"></a>

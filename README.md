@@ -14,6 +14,13 @@ kiểm chứng.
 
 ---
 
+### Return Risk Guard
+
+Mở [ứng dụng local](http://127.0.0.1:8086) để so sánh doanh thu sau hoàn,
+xếp hạng đơn đang mở và mô phỏng thay đổi số lượng hoặc giảm giá.
+Xem [demo](docs/return-risk-demo.md), [kiến trúc ML](docs/architecture.md)
+và [Airflow, DataHub, kiểm tra phát hành](docs/runbook.md#m5).
+
 ## Mục lục
 
 - [Điểm nổi bật](#điểm-nổi-bật)
@@ -55,7 +62,7 @@ kiểm chứng.
 
 ![Kiến trúc hệ thống](docs/images/architecture-current.png)
 
-*Hệ thống hoàn chỉnh (v0.9-governance); màu viền theo profile Docker Compose. Nguồn draw.io để chỉnh:
+*Nền tảng Phase 0–9 (v0.9-governance); màu viền theo profile Docker Compose. Nguồn draw.io để chỉnh:
 [docs/architecture-current.drawio](docs/architecture-current.drawio).*
 
 | Luồng | Đường đi |
@@ -101,6 +108,7 @@ Lý do chọn và nguồn của từng phiên bản: [ADR-0001](docs/adr/0001-ve
 | 7 | Kafka + Flink streaming | ✅ `v0.7-stream` |
 | 8 | Debezium CDC | ✅ `v0.8-cdc` |
 | 9 | DataHub governance | ✅ `v0.9-governance` |
+| M0–M5 | Return Risk Guard | [Bằng chứng tích hợp](docs/benchmarks/return-risk-release.md) |
 
 Dự án hoàn thành ở Phase 9. Chi tiết: [implementation status](docs/implementation-status.md).
 

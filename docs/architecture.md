@@ -1,6 +1,40 @@
 # Kiến trúc hệ thống
 
-## Hệ thống hiện tại
+## Return Risk Guard · M0–M5
+
+```mermaid
+flowchart LR
+  S[Silver] --> G[Gold facts và dim_product]
+  G --> H[DP3 lịch sử D−1]
+  G --> L[DP3 nhãn mature]
+  H --> T[Huấn luyện và đánh giá E0–E5]
+  L --> T
+  G --> T
+  T --> M[MLflow candidate]
+  G --> W[DP4 Warehouse]
+  G --> D[DP5 Spark]
+  H --> D
+  M --> D
+  W -->|pin run và ngày| D
+  A[Airflow thủ công] -->|khóa spark_driver| D
+  D --> C[Candidate Iceberg và PostgreSQL]
+  C --> P[Đối chiếu API và batch]
+  P -->|đạt| R[DP5 active và champion]
+  R --> B[(Warehouse phục vụ)]
+  W --> B
+  B -->|app_ro| U[FastAPI 8086]
+  R -->|ledger completed| J[DataHub G1]
+  H -->|lịch sử đã chốt| B
+  Q[Trino] -. metadata snapshot .-> U
+```
+
+Airflow điều phối riêng candidate ở ngày logic UTC. Việc phát hành active
+dùng `make release-app` sau khi có bằng chứng parity. Nhãn chỉ xuất hiện
+ở bước huấn luyện và đánh giá. API đọc model trong cache theo phiên bản
+và SHA-256. Có thể dừng Spark và MLflow sau khi phát hành.
+Xem [vận hành M5](runbook.md#m5) và [demo](return-risk-demo.md).
+
+## Nền tảng Phase 0–9
 
 ![Kiến trúc hệ thống](images/architecture-current.png)
 
