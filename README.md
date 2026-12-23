@@ -10,7 +10,9 @@ schema, feature store và data warehouse, truy vấn bằng Trino, điều phố
 DataHub. Toàn bộ chạy **local bằng Docker Compose**, mỗi thành phần được pin version và có bằng chứng
 kiểm chứng.
 
-> Tổng quan chi tiết về mọi luồng dữ liệu: **[docs/project-overview.md](docs/project-overview.md)**.
+[![Kiến trúc Omnichannel Lakehouse từ Batch, Streaming và CDC đến Warehouse và Return Risk Guard](docs/images/omnichannel-lakehouse-detailed.png)](docs/images/omnichannel-lakehouse-detailed.png)
+
+[Xem ảnh gốc (4978 × 2664)](docs/images/omnichannel-lakehouse-detailed.png) · [Chỉnh sửa bằng Excalidraw](docs/images/omnichannel-lakehouse-detailed.excalidraw) · [Các luồng dữ liệu](#kiến-trúc)
 
 ---
 
@@ -54,24 +56,26 @@ và [Airflow, DataHub, kiểm tra phát hành](docs/runbook.md#m5).
 - **Bảo vệ PII**: hash HMAC từ Silver, che cột trong Trino, ingestion metadata không đọc dòng, tag `PII`
   trong DataHub.
 - **Lineage tự kiểm**: lineage phát từ ledger, assertion G1 fail khi thiếu bất kỳ cạnh nào.
-- **18 ADR**, runbook, tài liệu kiểm chứng theo từng phase, CI với log chỉ in sự kiện trong allowlist.
+- **[Quyết định kiến trúc](docs/adr/)**, runbook, tài liệu kiểm chứng theo từng phase, CI với log chỉ in sự kiện trong allowlist.
 
 ---
 
 ## Kiến trúc
 
-![Kiến trúc hệ thống](docs/images/architecture-current.png)
-
-*Nền tảng Phase 0–9 (v0.9-governance); màu viền theo profile Docker Compose. Nguồn draw.io để chỉnh:
-[docs/architecture-current.drawio](docs/architecture-current.drawio).*
+Ba luồng dùng chung các bảng Iceberg trên MinIO với Lakekeeper làm catalog.
+Streaming ghi đến Bronze, CDC cập nhật trạng thái đơn ở Silver và batch tạo các bảng Gold
+cho Warehouse, huấn luyện và chấm điểm rủi ro hoàn hàng.
 
 | Luồng | Đường đi |
 |---|---|
 | **Batch** | JSONL 5 kênh (MinIO) + PostgreSQL JDBC → Spark → Iceberg Bronze/Silver/Gold → PostgreSQL `warehouse` (30 ngày) |
 | **Streaming** | Generator → Kafka → Flink (trễ, trùng, burst) → MinIO → Bronze |
 | **CDC** | WAL PostgreSQL → Debezium → Kafka → Spark `dp1_cdc` → Bronze/Silver |
-| **Query** | Trino (Iceberg REST + PostgreSQL) → DBeaver |
-| **Orchestration** | Airflow điều phối mọi job, một Spark driver tại một thời điểm |
+| **Huấn luyện** | Dữ liệu lúc đặt hàng từ Gold + lịch sử DP3 đến ngày D−1 + nhãn hoàn trong 14 ngày → LightGBM → MLflow |
+| **Chấm điểm** | DP5 kiểm tra bản xuất DP4, đọc snapshot Gold và DP3, rồi ghi dự đoán candidate vào Iceberg và PostgreSQL. Điểm và vector qua API phải khớp với batch trước khi phát hành. |
+| **Ứng dụng** | FastAPI đọc Warehouse và dự đoán đã phát hành từ PostgreSQL, dùng model trong cache để mô phỏng và tra cứu snapshot qua Trino. |
+| **Query** | Trino truy vấn Iceberg và PostgreSQL cho DBeaver. |
+| **Orchestration** | Airflow điều phối chuỗi batch DP1–DP4. DAG chấm điểm DP5 chạy riêng theo yêu cầu. |
 | **Governance** | DataHub: catalog, lineage, tag/domain/glossary, assertion G1 |
 
 Chi tiết từng luồng, ledger và nguyên tắc thiết kế: [project overview](docs/project-overview.md) ·
@@ -91,6 +95,7 @@ sơ đồ Mermaid: [architecture](docs/architecture.md).
 | Orchestration | Apache Airflow 3.3.2 |
 | Query | Trino 484 · DBeaver |
 | Governance | DataHub v1.7.0.1 · OpenSearch 2.19.3 |
+| Return Risk Guard | LightGBM 4.7.0 · scikit-learn 1.9.1 · MLflow 3.18.0 · FastAPI |
 | Tooling | Python 3.11 · Docker Compose · GNU Make · ruff/black/sqlfluff/yamllint · pytest |
 
 Lý do chọn và nguồn của từng phiên bản: [ADR-0001](docs/adr/0001-versions.md).
@@ -108,9 +113,9 @@ Lý do chọn và nguồn của từng phiên bản: [ADR-0001](docs/adr/0001-ve
 | 7 | Kafka + Flink streaming | ✅ `v0.7-stream` |
 | 8 | Debezium CDC | ✅ `v0.8-cdc` |
 | 9 | DataHub governance | ✅ `v0.9-governance` |
-| M0–M5 | Return Risk Guard | [Bằng chứng tích hợp](docs/benchmarks/return-risk-release.md) |
+| M0–M5 | Return Risk Guard | ✅ [`v0.10-return-risk-app`](docs/benchmarks/return-risk-release.md) |
 
-Dự án hoàn thành ở Phase 9. Chi tiết: [implementation status](docs/implementation-status.md).
+[Trạng thái nền tảng Phase 0–9](docs/implementation-status.md) · [Demo Return Risk Guard](docs/return-risk-demo.md)
 
 ---
 
@@ -380,7 +385,9 @@ Các workflow mới (từ Phase 7) được tái hiện trên một Compose proj
 ```text
 docker/          compose theo profile, Dockerfile (images/), script smoke/init
 generators/      batch, load, stream, cdc + cấu hình YAML tái lập
-spark/           jobs/ (dp1_bronze, dp2_silver, dp3_*, dp4_warehouse, dp1_cdc), lib/, tests/
+spark/           jobs/ (dp1_bronze, dp2_silver, dp3_*, dp4_warehouse, dp5_return_risk, dp1_cdc), lib/, tests/
+ml/              dữ liệu huấn luyện, đặc trưng, đánh giá và đăng ký model
+app/             FastAPI và giao diện Return Risk Guard
 flink/           jobs/ (Java: amazon_late, tiktok_dedup)
 airflow/         dags/, plugins/, tests/
 sql/             postgres/ (DDL), iceberg/ (contract), trino/ (query mẫu)
@@ -396,7 +403,7 @@ docs/            ADR, data model, runbook, validation, benchmarks
 |---|---|
 | Tổng quan | [project overview](docs/project-overview.md) · [kiến trúc](docs/architecture.md) · [plan gốc](docs/plan.md) · [trạng thái](docs/implementation-status.md) |
 | Hợp đồng dữ liệu | [data model](docs/data-model.md) · [Bronze contract](docs/bronze-contract.md) · [generators](docs/generators.md) |
-| Quyết định kỹ thuật | [ADR-0001 → ADR-0018](docs/adr/) |
+| Quyết định kỹ thuật | [ADR-0001 → ADR-0023](docs/adr/) |
 | Vận hành | [runbook](docs/runbook.md) · [DBeaver](docs/dbeaver.md) |
 | Kiểm chứng | [core](docs/core-validation.md) · [generator](docs/generator-validation.md) · [lakehouse](docs/lakehouse-validation.md) · [Bronze](docs/bronze-validation.md) · [Silver](docs/silver-validation.md) · [Gold](docs/gold-validation.md) · [DP3](docs/dp3-validation.md) · [warehouse](docs/warehouse-validation.md) · [orchestration](docs/orchestration-validation.md) · [query](docs/query-validation.md) · [streaming](docs/streaming-validation.md) · [CDC](docs/cdc-validation.md) · [governance](docs/governance-validation.md) |
 | Benchmark | [skew](docs/benchmarks/skew.md) · [streaming](docs/benchmarks/streaming.md) |
